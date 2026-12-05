@@ -2,6 +2,35 @@
 
 All notable changes to Lumen. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-06
+
+Windows (x64). Installers are not code-signed. See [docs/workspace.md](docs/workspace.md) for details.
+
+### Added
+
+- **Attachments.** Attach files with the paperclip or by dropping them on the window: text and code, PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PNG, JPEG, WebP and GIF. Chips show name, type and size, image thumbnails, and a reason plus **Retry** for files that can't be added. Lumen keeps a copy in its data folder, named by content hash, and never changes the original.
+- **Images** are sent only to models whose Image input is Yes, in each provider's own format (OpenAI Chat Completions, Responses, Anthropic, Gemini). Otherwise sending is refused with the reason; nothing is dropped silently.
+- **Workspace folders.** Add local folders to a chat or project. For each message Lumen searches them for related files and sends short excerpts with paths and line numbers, within a budget set by the model's context window. `.gitignore` entries, build and dependency folders, `.env` files, keys and other sensitive files are skipped, and links are never followed. Replies show which files they used. Lumen only reads the folders.
+- **Projects** (Settings → Projects): name, description, instructions and default folders shared by the chats in the project. `LUMEN.md` and `AGENTS.md` at a folder's top level are sent as project context, never as rules that override the app or the user.
+- **Context popover** next to the paperclip: project, folders and their state (files, what was skipped, problems), instruction files, attachments, and what the last reply used.
+- **Chat folders** in the sidebar: create, rename and delete folders (chats move to Unfiled), move chats between folders, collapse folders, and sort chats by recently updated, recently created, oldest first, A–Z or Z–A. The sort and collapsed folders are remembered. A **+** button next to the sort button starts a new chat.
+- A chat's **⋯** menu in the sidebar with Rename, Move to folder and Delete.
+
+### Changed
+
+- Settings schema 3. A schema 2 file loads unchanged, and a copy is kept as `settings.backup-v2.json`. Providers and keys are not touched.
+- Imported chats no longer bring folder paths, a project or a sidebar folder with them.
+- Debug builds read `LUMEN_E2E_DATA_DIR`, so the end-to-end tests run in a temporary folder and never touch real Lumen data.
+
+### Known limitations
+
+- No drag and drop for chats, no manual folder order, no nested folders.
+- Lumen does not edit workspace files or run commands.
+- Workspace search is word-based (no embeddings); PDFs and Office files inside a workspace folder are not searched (attach them instead).
+- Sensitive files are recognized by name only.
+- The token estimate is about 3 characters per token, with a flat estimate per image.
+- Not tested by a person yet: the real Windows file and folder pickers, dropping files from Explorer, and live provider calls with attachments. Automated tests use a mock server and debug-only picker overrides.
+
 ## [0.1.0] - 2026-12-05
 
 Initial public release for Windows (x64). Installers are not code-signed.
@@ -50,4 +79,5 @@ These protections come from the project's own design and automated tests. No ind
 - Conversations are stored in JSON (`conversations.json`); the planned SQLite storage migration (`docs/database.md`), MCP server support, and agent tools are not implemented yet.
 - Manual human acceptance testing (including the real system file picker restore flow and live provider API calls) remains to be completed after release build verification; automated checks use local mock servers.
 
+[0.2.0]: https://github.com/Mythiosss/Lumen/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Mythiosss/Lumen/releases/tag/v0.1.0

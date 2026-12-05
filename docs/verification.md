@@ -39,12 +39,14 @@ cargo build -p lumen --features tauri/custom-protocol   # without the feature, a
 Remove-Item Env:TAURI_CONFIG
 node e2e/run.mjs target/debug/lumen.exe [screenshot folder]
 node e2e/dialog.mjs target/debug/lumen.exe [screenshot folder]
+node e2e/workspace.mjs target/debug/lumen.exe [screenshot folder]
 ```
 
 - `run.mjs` drives the app through DevTools with real key events (CDP input). It answers confirmations with the debug-only `LUMEN_E2E_CONFIRM=yes` switch.
 - `dialog.mjs` runs without that switch. It answers Lumen's confirmation window with real key presses sent **only to that window's page** over DevTools (`Input.dispatchKeyEvent`: trusted events with their default actions, such as Tab moving focus and Enter pressing the focused button). Before each key it checks that the page is the confirmation window showing the expected title. Nothing is typed at the OS level, so the run cannot type into another app, and it is safe to keep working while it runs. (Until 2026-12-05 it used OS-level SendKeys to the foreground window and failed at random steps when another window took focus.)
 - The system file picker in the restore check cannot be pressed without OS keyboard input aimed at the foreground window. Debug builds therefore accept `LUMEN_E2E_PICK=<file>`, which makes the open-file picker return that file; release builds always show the picker. **Manual check before a release:** Settings → Data → Restore, pick a backup in the real picker, and confirm the restore dialog appears.
-- Both refuse to run if Lumen settings already exist in `%APPDATA%pp.lumen.desktop`. At the end they delete their data and remove only the credential entries their own run created, and they fail if any were left. The mock providers can also run on their own for manual testing: `node e2e/mock.mjs 8787` prints the base URLs and test keys.
+- Debug builds read `LUMEN_E2E_DATA_DIR`, and all three scripts point it at a new temporary folder, so they never read or change a real Lumen install's data. They still refuse to run if that folder already has settings. At the end they delete their data and remove only the credential entries their own run created, and they fail if any were left. The mock providers can also run on their own for manual testing: `node e2e/mock.mjs 8787` prints the base URLs and test keys.
+- `workspace.mjs` covers attachments, workspace folders, projects and sidebar chat folders, against the mock server's keyless local route. Files and folders come from a temporary directory through the debug-only `LUMEN_E2E_PICK_FILES` (paths separated by `|`) and `LUMEN_E2E_PICK_DIR`. It checks every original's SHA-256 and modified time before and after. **Manual check before a release:** attach a file with the real picker, drop a file from Explorer, and add a folder with the real folder picker.
 
 The `cmdkey /list` output is garbled in Git Bash (a `grep` there finds nothing even when entries exist). Check credential entries from PowerShell.
 

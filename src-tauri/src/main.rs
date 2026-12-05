@@ -2,6 +2,7 @@
 
 mod commands;
 mod confirm;
+mod context;
 
 use commands::AppState;
 use std::collections::HashMap;
@@ -70,7 +71,11 @@ fn main() {
             Some(vec!["--autostart"]),
         ))
         .setup(|app| {
-            let dir = app.path().app_data_dir()?;
+            // Debug builds only: the end-to-end tests use a temp folder so they never touch real data.
+            let dir = match std::env::var("LUMEN_E2E_DATA_DIR") {
+                Ok(d) if cfg!(debug_assertions) => d.into(),
+                _ => app.path().app_data_dir()?,
+            };
             std::fs::create_dir_all(&dir)?;
             #[cfg(unix)]
             {
@@ -88,7 +93,14 @@ fn main() {
                 store: Mutex::new(store),
                 running: Mutex::new(HashMap::new()),
                 creds: Box::new(lumen_core::secrets::OsKeyring),
+                pending: Default::default(),
+                cache: Default::default(),
             });
+            {
+                let state = app.state::<AppState>();
+                let st = state.store.lock().unwrap();
+                context::collect_garbage(&st, &state.pending.lock().unwrap());
+            }
             let handle = app.handle().clone();
             if general.close_to_tray {
                 set_tray(&handle, true)?;
@@ -110,6 +122,10 @@ fn main() {
                     WindowEvent::Destroyed => confirm::closed(app),
                     _ => {}
                 }
+                return;
+            }
+            if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                context::on_drop(app, window.label().to_string(), paths.clone());
                 return;
             }
             let WindowEvent::CloseRequested { api, .. } = event else {
@@ -158,6 +174,19 @@ fn main() {
             commands::netlog_clear,
             commands::about,
             commands::window_new,
+            context::attach_pick,
+            context::attach_retry,
+            context::attach_discard,
+            context::attach_preview,
+            context::chat_add_folder,
+            context::chat_remove_folder,
+            context::folder_open,
+            context::project_save,
+            context::project_delete,
+            context::project_add_folder,
+            context::project_remove_folder,
+            context::context_info,
+            context::folder_status,
             confirm::confirm_request,
             confirm::confirm_answer,
         ])

@@ -20,7 +20,7 @@ Both are on the [Releases page](https://github.com/Mythiosss/Lumen/releases/late
 The release has a `SHA256SUMS.txt` file. In PowerShell, in the folder with the download:
 
 ```powershell
-Get-FileHash .\Lumen_0.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Lumen_0.2.0_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the line for that file in `SHA256SUMS.txt`. If it doesn't, delete the file and download it again.
@@ -42,12 +42,13 @@ choose **Test connection** and **Save**. The README's [Getting started](../READM
 | What | Where |
 |---|---|
 | Settings and chats | `%APPDATA%\app.lumen.desktop` (`settings.json`, `conversations.json`) |
+| Copies of attached files | `%APPDATA%\app.lumen.desktop\files` |
 | API keys | Windows Credential Manager, under entries ending in `app.lumen.desktop` |
 
 ## Update
 
 Lumen does not update itself. Download the newer installer of the same type and run it over the installed version.
-Settings, chats and keys live outside the install folder, so an update should leave them in place. Updating from one version to another has not been tested yet, because 0.1.0 is the first release.
+Settings, chats and keys live outside the install folder, so an update should leave them in place. Updating from 0.1.0 to 0.2.0 by running the new installer over the old one has not been tested by a person yet. Settings from 0.1.0 are upgraded automatically, and a copy of the old file is kept as `settings.backup-v2.json`.
 
 ## Uninstall
 

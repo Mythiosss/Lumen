@@ -9,6 +9,7 @@
   import Models from './Models.svelte';
   import Behavior from './Behavior.svelte';
   import Prompts from './Prompts.svelte';
+  import Projects from './Projects.svelte';
   import Tools from './Tools.svelte';
   import Data from './Data.svelte';
   import Privacy from './Privacy.svelte';
@@ -22,6 +23,7 @@
     { id: 'models', label: 'Models', view: Models },
     { id: 'behavior', label: 'AI Behavior', view: Behavior },
     { id: 'prompts', label: 'Instructions & Prompts', view: Prompts },
+    { id: 'projects', label: 'Projects', view: Projects },
     { id: 'tools', label: 'Tools & Integrations', view: Tools },
     { id: 'data', label: 'Data & Storage', view: Data },
     { id: 'privacy', label: 'Privacy & Security', view: Privacy },

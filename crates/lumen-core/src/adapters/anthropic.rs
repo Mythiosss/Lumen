@@ -25,6 +25,7 @@ fn blocks(parts: &[Part]) -> Vec<Value> {
             Part::Text { text } => Some(json!({"type": "text", "text": text})),
             Part::ToolCall { id, name, input } => Some(json!({"type": "tool_use", "id": id, "name": name, "input": input})),
             Part::ToolResult { id, content, is_error, .. } => Some(json!({"type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error})),
+            Part::Image { media_type, data } => Some(json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})),
             Part::Native { protocol: Protocol::Anthropic, value } => Some(value.clone()),
             Part::Native { .. } => None,
         })

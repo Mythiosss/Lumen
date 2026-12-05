@@ -1,6 +1,6 @@
 [package]
 name = "lumen-core"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Lumen's providers, settings, storage and credentials. No UI or Tauri code."
 
@@ -11,6 +11,14 @@ reqwest = { version = "0.12", default-features = false, features = ["stream", "r
 tokio = { version = "1", features = ["sync", "macros", "time", "rt"] }
 futures-util = "0.3"
 keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+# Attachments and workspaces: content hashes, image data, Office (zip + XML) and PDF text, .gitignore-aware walking.
+sha2 = "0.10"
+base64 = "0.22"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.37"
+pdf-extract = "0.9"
+ignore = "0.4"
+encoding_rs = "0.8"
 # Generates the UI's TypeScript types from these Rust types (written by `cargo test`).
 ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
 

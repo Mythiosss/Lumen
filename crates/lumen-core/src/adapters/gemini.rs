@@ -54,6 +54,7 @@ impl Adapter for Gemini {
                     .iter()
                     .filter_map(|p| match p {
                         Part::Text { text } if !text.is_empty() => Some(json!({"text": text})),
+                        Part::Image { media_type, data } => Some(json!({"inlineData": {"mimeType": media_type, "data": data}})),
                         Part::ToolCall { name, input, .. } => Some(json!({"functionCall": {"name": name, "args": input}})),
                         Part::ToolResult { name, content, .. } => Some(json!({"functionResponse": {"name": name, "response": {"content": content}}})),
                         Part::Native { protocol: Protocol::Gemini, value } => Some(value.clone()),

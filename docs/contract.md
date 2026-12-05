@@ -35,7 +35,7 @@ type Step = { id: "config"|"reach"|"auth"|"model"|"complete"|"stream"; label: st
 | Command | Arguments | Returns | Notes |
 |---|---|---|---|
 | `bootstrap` | none | `{settings, conversations, credentials, presets, protocols, notices, os}` | Called once at start and after `lumen:changed` with `what: "all"` |
-| `settings_update` | `patch` (partial settings, no `providers`) | `SettingsView` (settings plus `shortcutsEffective`) | Deep-merged, validated, saved. Auto-save target. A shorter retention that would delete chats asks first; on cancel nothing changes and the current settings come back. |
+| `settings_update` | `patch` (partial settings, no `providers` or `projects`; `chatFolders`, `chatSort`, `collapsedFolders` are set here, and chats in a removed folder move to Unfiled) | `SettingsView` (settings plus `shortcutsEffective`) | Deep-merged, validated, saved. Auto-save target. A shorter retention that would delete chats asks first; on cancel nothing changes and the current settings come back. |
 | `settings_reset` | `section?` (`general`, `appearance`, `shortcuts`, `behavior`, `prompts`, `privacy`) | `SettingsView` | Never touches providers or keys |
 | `preset_get` | `id` | `Provider` | Template for the "add provider" form |
 | `provider_save` | `provider`, `secret: SecretInput` | `{provider, settings, credentials}` | Rejects with "Enter the key again" when the address changed |
@@ -43,9 +43,22 @@ type Step = { id: "config"|"reach"|"auth"|"model"|"complete"|"stream"; label: st
 | `provider_duplicate` | `id` | `{provider, settings, credentials}` | Copies the saved key, which stays bound to the same address |
 | `models_fetch` | `provider`, `secret` | `{id, name, context?}[]` | Works on the unsaved form |
 | `provider_test` | `provider`, `secret`, `model` | `Step[]` | Never rejects. Failures are steps. |
-| `chat_send` | `convId`, `text`, `retry`, `provider`, `model` | `{conv, note, recent}` or `{error}` or `{aborted: true}` | Resolves even on failure, so the UI can keep the typed text |
+| `chat_send` | `convId`, `text`, `retry`, `provider`, `model`, optional `files` (attachment ids), and for a new chat `project`, `folder`, `dirs` (held folder ids) | `{conv, note, recent}` or `{error}` or `{aborted: true}` | Resolves even on failure, so the UI can keep the typed text and files. File ids must be ones Rust handed out (composer) or already in the chat (retry). |
 | `chat_stop` | `convId` | none | |
-| `chat_update` | `id`, `patch` (title, provider, model, params, instructions) | `Conversation` | |
+| `chat_update` | `id`, `patch` (title, provider, model, params, instructions, project, folder, workspaceOff) | `Conversation` | `project` and `folder` must exist or be empty. `workspaces` is refused: folders come only from the picker. |
+| `attach_pick` | none | `{file?, name, error, retry}[]` | Native file picker; copies each file into the data folder |
+| `attach_retry` | `retry` | `{file?, name, error, retry}` | Re-reads a file that failed, by the token Rust gave |
+| `attach_discard` | `id` | none | The composer dropped the file |
+| `attach_preview` | `id` | data URL or `null` | Images up to 2 MB, for thumbnails |
+| `chat_add_folder` | `convId` | `WorkspaceFolder` or `null` | Native folder picker. For a chat not sent yet the folder is held and its id passed to `chat_send` as `dirs`. |
+| `chat_remove_folder` | `convId`, `folderId` | none | |
+| `context_info` | `convId`, `project`, `dirs`, `refresh` | `{project, folders: {id, scope, status}[], workspaceOff, instructionFiles, lastSources}` | For the context popover |
+| `folder_status` | `path`, `refresh` | `Status` | Only for a folder a project or chat already has |
+| `folder_open` | `path` | none | Only for a folder a project or chat already has |
+| `project_save` | `project` | `[SettingsView, id]` | Creates (empty id) or edits name, description, instructions, instruction-file setting. Folders are ignored. |
+| `project_delete` | `id` | `boolean` | Confirmation window; chats stay and leave the project |
+| `project_add_folder` | `id` | `SettingsView` or `null` | Native folder picker |
+| `project_remove_folder` | `id`, `folderId` | `SettingsView` | |
 | `chat_delete` | `id` | `boolean` | One chat. Confirmation window; `false` on cancel. |
 | `data_info` | none | `DataInfo`: data folder, file sizes, counts, `schemaVersion`, `notices`, `credentials` (a count) | |
 | `data_export` | `format: "json"\|"markdown"`, `ids?` | saved path or `null` | System save dialog |
@@ -68,6 +81,7 @@ type Step = { id: "config"|"reach"|"auth"|"model"|"complete"|"stream"; label: st
 | Event | Payload | Sent to |
 |---|---|---|
 | `chat:delta` | `{convId, delta: string}`: plain text to append, in order | The window that sent the message |
+| `files:dropped` | `{file?, name, error, retry}[]`: files dropped on the window, already imported | The window they were dropped on |
 | `lumen:changed` | `{what: "settings"\|"conversations"\|"all", source: windowLabel}` | All windows. A window ignores events it caused itself (`source` equals its own label). |
 
 Streaming: `chat:delta` events arrive while the `chat_send` promise is pending. The promise then resolves with the final stored conversation, which is authoritative and replaces the streamed text. Tool calls and native parts arrive only in that final value.

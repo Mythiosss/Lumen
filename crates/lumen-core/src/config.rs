@@ -10,7 +10,8 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-pub const SCHEMA_VERSION: u32 = 2;
+/// 3: projects, chat folders and chat sorting (all new fields have defaults, so schema 2 files load unchanged).
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,6 +30,13 @@ pub struct Settings {
     pub recent: Vec<ModelRef>,
     pub last_conversation: String,
     pub sidebar_collapsed: bool,
+    /// Working contexts: instructions and workspace folders shared by the chats that use them.
+    pub projects: Vec<Project>,
+    /// Sidebar groups for chats. Only names; chats point to their folder.
+    pub chat_folders: Vec<ChatFolder>,
+    pub chat_sort: ChatSort,
+    /// Chat folder ids shown collapsed in the sidebar.
+    pub collapsed_folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -46,8 +54,78 @@ impl Default for Settings {
             recent: vec![],
             last_conversation: String::new(),
             sidebar_collapsed: false,
+            projects: vec![],
+            chat_folders: vec![],
+            chat_sort: ChatSort::default(),
+            collapsed_folders: vec![],
         }
     }
+}
+
+/// A local folder the user chose with the folder picker. The path is set only by Rust, from the picker.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct WorkspaceFolder {
+    pub id: String,
+    pub path: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The project's own instructions, written in Settings.
+    pub instructions: String,
+    /// Also read LUMEN.md and AGENTS.md at the top of each folder.
+    pub instruction_files: bool,
+    pub folders: Vec<WorkspaceFolder>,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Project {
+            id: String::new(),
+            name: String::new(),
+            description: String::new(),
+            instructions: String::new(),
+            instruction_files: true,
+            folders: vec![],
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct ChatFolder {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ChatSort {
+    #[default]
+    Updated,
+    Created,
+    Oldest,
+    AToZ,
+    ZToA,
+}
+
+/// Trims a user-given name to one line of at most `max` characters.
+pub fn clean_name(s: &str, max: usize) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
@@ -557,6 +635,15 @@ impl ModelCfg {
         self.facts.context_with(&self.own)
     }
 
+    /// Whether the model reads images: the user's value, else the reported one. `None` is not known.
+    pub fn image_input(&self) -> Option<bool> {
+        self.own
+            .image_input
+            .as_ref()
+            .or(self.facts.image_input.as_ref())
+            .map(|f| f.value)
+    }
+
     /// Moves a context saved without a source into `facts` and mirrors the current value back.
     fn fill_facts(&mut self) {
         if let Some(n) = self.context.filter(|n| (1..=MAX_CONTEXT).contains(n)) {
@@ -866,6 +953,24 @@ impl Settings {
         {
             self.prompts.active.clear();
         }
+        let mut ids = std::collections::HashSet::new();
+        self.chat_folders.retain_mut(|f| {
+            f.name = clean_name(&f.name, 60);
+            !f.id.is_empty() && !f.name.is_empty() && ids.insert(f.id.clone())
+        });
+        let folders = ids;
+        self.collapsed_folders.retain(|id| folders.contains(id));
+        self.collapsed_folders.dedup();
+        let mut ids = std::collections::HashSet::new();
+        self.projects.retain_mut(|p| {
+            p.name = clean_name(&p.name, 80);
+            p.description = p.description.chars().take(300).collect();
+            p.instructions = p.instructions.chars().take(20_000).collect();
+            let mut fids = std::collections::HashSet::new();
+            p.folders
+                .retain(|f| !f.id.is_empty() && !f.path.is_empty() && fids.insert(f.id.clone()));
+            !p.id.is_empty() && !p.name.is_empty() && ids.insert(p.id.clone())
+        });
     }
 
     /// Rejects a shortcut map where two actions share a key combination.
@@ -940,6 +1045,88 @@ pub fn default_label(n: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn normalize_repairs_chat_folders_and_projects() {
+        let mut s = Settings::default();
+        let f = |id: &str, name: &str| ChatFolder {
+            id: id.into(),
+            name: name.into(),
+        };
+        s.chat_folders = vec![
+            f("a", "  Work \n stuff "),
+            f("a", "Dup id"),
+            f("", "No id"),
+            f("b", "   "),
+            f("c", &"x".repeat(90)),
+        ];
+        s.collapsed_folders = vec!["a".into(), "gone".into(), "a".into()];
+        s.projects = vec![
+            Project {
+                id: "p".into(),
+                name: "Site".into(),
+                folders: vec![
+                    WorkspaceFolder {
+                        id: "w".into(),
+                        path: "C:/x".into(),
+                    },
+                    WorkspaceFolder {
+                        id: "w".into(),
+                        path: "C:/y".into(),
+                    },
+                ],
+                ..Default::default()
+            },
+            Project {
+                id: "p".into(),
+                name: "Again".into(),
+                ..Default::default()
+            },
+            Project {
+                id: "q".into(),
+                name: "".into(),
+                ..Default::default()
+            },
+        ];
+        s.normalize();
+        assert_eq!(
+            s.chat_folders
+                .iter()
+                .map(|f| f.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+        assert_eq!(s.chat_folders[0].name, "Work stuff");
+        assert_eq!(s.chat_folders[1].name.chars().count(), 60);
+        assert_eq!(s.collapsed_folders, ["a"]);
+        assert_eq!(s.projects.len(), 1);
+        assert_eq!(s.projects[0].folders.len(), 1);
+        assert!(
+            s.projects[0].instruction_files,
+            "reading LUMEN.md and AGENTS.md is on by default"
+        );
+        let sorts: Vec<String> = [
+            ChatSort::Updated,
+            ChatSort::Created,
+            ChatSort::Oldest,
+            ChatSort::AToZ,
+            ChatSort::ZToA,
+        ]
+        .iter()
+        .map(|c| {
+            serde_json::to_value(c)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+        assert_eq!(
+            sorts,
+            ["updated", "created", "oldest", "aToZ", "zToA"],
+            "the names the sidebar uses"
+        );
+    }
 
     #[test]
     fn defaults_round_trip_and_missing_fields_fill_in() {

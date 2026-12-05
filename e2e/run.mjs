@@ -3,6 +3,7 @@
 // Windows only. See docs/verification.md for how to build and run it.
 // It refuses to run if Lumen data already exists, and deletes its own data and keys when done.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
@@ -11,7 +12,8 @@ import { startMock } from './mock.mjs';
 const exe = process.argv[2];
 const shots = process.argv[3];
 assert(exe && fs.existsSync(exe), 'usage: node e2e/run.mjs <path to debug lumen.exe> [screenshot folder]');
-const dir = path.join(process.env.APPDATA, 'app.lumen.desktop');
+// A temp data folder (debug builds read LUMEN_E2E_DATA_DIR), so a real Lumen install is never touched.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-data-'));
 assert(!fs.existsSync(path.join(dir, 'settings.json')), `refusing to run: ${dir} already has Lumen settings`);
 // Lumen's entries in Windows Credential Manager. Entries that exist before the run are never touched.
 const lumenCreds = () => spawnSync('cmdkey', ['/list'], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.match(/target=(provider:\S+\.app\.lumen\.desktop)/)?.[1]).filter(Boolean);
@@ -30,7 +32,7 @@ const stopApp = async (child) => {
 };
 const launch = async () => {
   assert(!(await portOpen()), 'port 9223 is already in use; close other debug sessions first');
-  const child = spawn(exe, [], { env: { ...process.env, LUMEN_E2E_CONFIRM: 'yes' }, stdio: 'ignore' });
+  const child = spawn(exe, [], { env: { ...process.env, LUMEN_E2E_CONFIRM: 'yes', LUMEN_E2E_DATA_DIR: dir }, stdio: 'ignore' });
   let target;
   for (let t = 0; t < 120 && !target; t++) { await wait(500); try { target = (await (await fetch('http://127.0.0.1:9223/json/list')).json()).find((p) => p.type === 'page'); } catch {} }
   assert(target, 'the app did not open a debuggable window (was it built with the e2e TAURI_CONFIG?)');
@@ -189,7 +191,7 @@ try {
     const r = await js(`(() => { const r = ${DLG}.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()`);
     assert(r[0] >= 0 && r[1] <= r[2], `dialog ${r} must fit the window`);
     const names = await js(`[...document.querySelectorAll('.s-nav button')].map((b) => b.dataset.section)`);
-    assert.strictEqual(names.length, 11);
+    assert.strictEqual(names.length, 12);
     for (const s of names) {
       await js(`(document.querySelector('[data-section=${s}]').click(), 1)`);
       await until(`document.querySelector('[data-section=${s}]').getAttribute('aria-current') === 'page' && !document.querySelector('.s-state')`);

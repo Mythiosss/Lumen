@@ -3,6 +3,7 @@ import { modelLabel, replyTag } from '../lib/models.ts';
 import * as pickerData from '../lib/picker.ts';
 import * as facts from '../lib/facts.ts';
 import { applyAppearance } from '../lib/appearance.ts';
+import { sections, SORTS, uniqueName, fileSize } from '../lib/organize.ts';
 
 const $ = (id) => document.getElementById(id);
 
@@ -12,6 +13,12 @@ let current = null; // id of the open conversation
 let live = null;    // the reply being streamed: { convId, userEl, el, md, buf, title }
 let pick = null;    // the model chosen for a new chat: { provider, model }
 let modelWarning = false; // the error line is showing "this chat's model can't be used"
+// A new chat's project, sidebar folder and workspace folder ids, chosen before its first message.
+let draft = { project: '', folder: '', dirs: [] };
+// Composer attachments per chat ('' is the new chat): { key, file?, name, error?, retry?, busy? }.
+const trays = new Map();
+const previews = new Map();
+const KIND = { text: 'Text', image: 'Image', pdf: 'PDF', docx: 'Word', xlsx: 'Excel', pptx: 'PowerPoint' };
 
 const icon = (name, cls = 'i') => `<svg class="${cls}"><use href="#i-${name}"/></svg>`;
 const conv = () => S.conversations.find((c) => c.id === current);
@@ -224,38 +231,73 @@ async function chooseModel(ref) {
     }
   } catch (e) { showError(String(e)); }
   renderModels();
+  renderTray();
   $('input').focus();
 }
 
 /* Sidebar */
 
+const folders = () => S.settings.chatFolders || [];
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function chatRow(c) {
+  const li = el('li', c.id === current ? 'active' : '');
+  const open = el('button', 'open', c.title || 'Untitled');
+  open.title = c.title || 'Untitled';
+  if (c.id === current) open.setAttribute('aria-current', 'page');
+  open.onclick = () => openChat(c.id);
+  const more = el('button', 'more icon-btn');
+  more.innerHTML = icon('more');
+  more.setAttribute('aria-label', `Options for “${c.title || 'Untitled'}”`);
+  more.setAttribute('aria-haspopup', 'menu');
+  more.onclick = () => openMenu($('row-menu'), more, chatMenu(c));
+  li.append(open, more);
+  return li;
+}
+
 function renderSidebar() {
-  const q = $('search').value.trim().toLowerCase();
-  const list = S.conversations.filter((c) => !q || (c.title || '').toLowerCase().includes(q));
-  const items = list.map((c) => {
-    const li = document.createElement('li');
-    if (c.id === current) li.classList.add('active');
-    const open = document.createElement('button');
-    open.className = 'open';
-    open.textContent = c.title || 'Untitled';
-    open.title = c.title || 'Untitled';
-    if (c.id === current) open.setAttribute('aria-current', 'page');
-    open.onclick = () => openChat(c.id);
-    const del = document.createElement('button');
-    del.className = 'del icon-btn';
-    del.innerHTML = icon('trash');
-    del.setAttribute('aria-label', `Delete “${c.title}”`);
-    del.onclick = () => askDelete(c);
-    li.append(open, del);
-    return li;
-  });
-  if (!items.length) {
-    const li = document.createElement('li');
-    li.className = 'none';
-    li.textContent = q ? 'No chats match your search.' : 'Your chats will show up here.';
-    items.push(li);
+  const q = $('search').value.trim();
+  const secs = sections(S.conversations, folders(), S.settings.chatSort || 'updated', S.settings.collapsedFolders || [], q);
+  const out = [];
+  for (const s of secs) {
+    const list = el('ul', 'chat-list');
+    list.append(...s.chats.map(chatRow));
+    if (s.folder) {
+      const f = s.folder;
+      const box = el('div', 'folder' + (s.collapsed ? ' closed' : ''));
+      const head = el('div', 'folder-head');
+      const toggle = el('button', 'folder-toggle');
+      toggle.setAttribute('aria-expanded', String(!s.collapsed));
+      toggle.innerHTML = `${icon('chevron', 'i sm chev')}${icon('folder')}`;
+      toggle.append(el('span', 'fname', f.name), el('span', 'count', String(s.chats.length)));
+      toggle.title = f.name;
+      toggle.onclick = () => setFolderCollapsed(f.id, !s.collapsed);
+      const more = el('button', 'more icon-btn');
+      more.innerHTML = icon('more');
+      more.setAttribute('aria-label', `Options for folder “${f.name}”`);
+      more.setAttribute('aria-haspopup', 'menu');
+      more.onclick = () => openMenu($('row-menu'), more, folderMenu(f));
+      head.append(toggle, more);
+      list.hidden = s.collapsed;
+      if (!s.chats.length && !s.collapsed) list.append(el('li', 'none', 'No chats in this folder.'));
+      list.setAttribute('aria-label', f.name);
+      box.append(head, list);
+      out.push(box);
+    } else {
+      if (folders().length && s.chats.length) out.push(el('div', 'unfiled-label', 'Unfiled'));
+      if (s.chats.length) out.push(list);
+    }
   }
-  $('chats').replaceChildren(...items);
+  if (!S.conversations.length || (q && secs.every((s) => !s.chats.length))) {
+    out.push(el('p', 'none', q ? 'No chats match your search.' : 'Your chats will show up here.'));
+  }
+  $('chats').replaceChildren(...out);
   const ready = S.settings.providers.filter((p) => p.enabled && (S.credentials[p.id]?.hasKey || p.auth?.kind === 'none'));
   $('key-state').textContent = ready.length ? '' : 'Add a connection';
   $('open-settings').classList.toggle('warn', !ready.length);
@@ -267,6 +309,419 @@ function setCollapsed(collapsed, remember = true) {
   $('toggle-side').setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
   if (remember) window.api.updateSettings({ sidebarCollapsed: collapsed }).then((s) => (S.settings = s), () => {});
 }
+
+/* Sidebar menus and chat folders */
+
+let menuAnchor = null;
+
+// items: { label, icon?, run, checked?, danger? } | { heading } | '-'
+function openMenu(menu, anchor, items) {
+  // A click on the opener while its menu was open closes it (light dismiss); don't reopen it.
+  if (anchor.dismissing) { anchor.dismissing = false; return; }
+  menu.replaceChildren(...items.map((it) => {
+    if (it === '-') return el('hr');
+    if (it.heading) { const h = el('div', 'menu-h', it.heading); h.setAttribute('role', 'presentation'); return h; }
+    const b = el('button');
+    b.type = 'button';
+    b.setAttribute('role', it.checked == null ? 'menuitem' : 'menuitemradio');
+    if (it.checked != null) b.setAttribute('aria-checked', String(it.checked));
+    if (it.danger) b.classList.add('danger');
+    b.innerHTML = it.checked != null ? icon('check', 'i tick') : it.icon ? icon(it.icon) : '';
+    b.append(el('span', 'mlabel', it.label));
+    b.onclick = () => { menu.hidePopover(); it.run(); };
+    return b;
+  }));
+  menuAnchor = anchor;
+  if (!menu.matches(':popover-open')) menu.showPopover();
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+  menu.style.top = `${r.bottom + h + 4 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4}px`;
+  (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus();
+}
+
+document.addEventListener('pointerdown', (e) => {
+  const open = [$('row-menu'), $('sort-menu')].some((m) => m.matches(':popover-open'));
+  if (menuAnchor) menuAnchor.dismissing = open && menuAnchor.contains(e.target);
+}, true);
+for (const m of [$('row-menu'), $('sort-menu')]) {
+  m.addEventListener('keydown', (e) => {
+    const btns = [...m.querySelectorAll('button')];
+    const i = btns.indexOf(document.activeElement);
+    const go = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: btns.length - 1 }[e.key];
+    if (go == null || !btns.length) return;
+    e.preventDefault();
+    btns[(go + btns.length) % btns.length].focus();
+  });
+  m.addEventListener('toggle', (e) => {
+    // Give focus back to the button that opened the menu, unless an action moved it (a dialog).
+    if (e.newState === 'closed' && (document.activeElement === document.body || m.contains(document.activeElement))) menuAnchor?.focus();
+  });
+}
+
+function askName(title, label, value = '', ok = 'Save') {
+  const d = $('name-dialog');
+  $('name-title').textContent = title;
+  $('name-label').textContent = label;
+  $('name-input').value = value;
+  $('name-ok').textContent = ok;
+  d.returnValue = '';
+  d.showModal();
+  $('name-input').select();
+  return new Promise((resolve) => {
+    d.addEventListener('close', () => resolve(d.returnValue === 'ok' ? $('name-input').value.trim() || null : null), { once: true });
+  });
+}
+$('name-cancel').onclick = () => $('name-dialog').close();
+$('name-form').addEventListener('submit', (e) => { e.preventDefault(); $('name-dialog').close('ok'); });
+
+async function saveSettings(patch) {
+  try { S.settings = await window.api.updateSettings(patch); return true; } catch (e) { showError(String(e)); return false; }
+}
+
+function setFolderCollapsed(id, collapsed) {
+  const now = (S.settings.collapsedFolders || []).filter((x) => x !== id);
+  if (collapsed) now.push(id);
+  S.settings.collapsedFolders = now;
+  renderSidebar();
+  saveSettings({ collapsedFolders: now }).then(renderSidebar);
+}
+
+async function newFolder() {
+  const name = await askName('New folder', 'Folder name', '', 'Create folder');
+  if (!name) return null;
+  const f = { id: crypto.randomUUID(), name: uniqueName(name, folders().map((x) => x.name)) };
+  if (!(await saveSettings({ chatFolders: [...folders(), f] }))) return null;
+  renderSidebar();
+  return f.id;
+}
+
+async function renameFolder(f) {
+  const name = await askName('Rename folder', 'Folder name', f.name);
+  if (!name || name === f.name) return;
+  const others = folders().filter((x) => x.id !== f.id).map((x) => x.name);
+  await saveSettings({ chatFolders: folders().map((x) => (x.id === f.id ? { ...x, name: uniqueName(name, others) } : x)) });
+  renderSidebar();
+}
+
+async function deleteFolder(f) {
+  // The chats stay: Rust moves them to Unfiled when the folder is gone.
+  if (!(await saveSettings({ chatFolders: folders().filter((x) => x.id !== f.id) }))) return;
+  S.conversations.forEach((c) => { if (c.folder === f.id) c.folder = ''; });
+  if (draft.folder === f.id) draft.folder = '';
+  renderSidebar();
+}
+
+async function moveChat(c, folder) {
+  try { Object.assign(c, await window.api.updateChat(c.id, { folder })); } catch (e) { showError(String(e)); }
+  renderSidebar();
+}
+
+async function renameChat(c) {
+  const title = await askName('Rename chat', 'Chat title', c.title);
+  if (!title || title === c.title) return;
+  try { Object.assign(c, await window.api.updateChat(c.id, { title })); } catch (e) { return showError(String(e)); }
+  if (c.id === current) $('title-text').textContent = c.title;
+  renderSidebar();
+}
+
+function chatMenu(c) {
+  const fs = [...folders()].sort((a, b) => a.name.localeCompare(b.name));
+  return [
+    { label: 'Rename', icon: 'pencil', run: () => renameChat(c) },
+    '-',
+    { heading: 'Move to folder' },
+    ...fs.map((f) => ({ label: f.name, checked: c.folder === f.id, run: () => moveChat(c, f.id) })),
+    { label: 'Unfiled', checked: !c.folder || !fs.some((f) => f.id === c.folder), run: () => moveChat(c, '') },
+    { label: 'New folder…', icon: 'plus', run: async () => { const id = await newFolder(); if (id) moveChat(c, id); } },
+    '-',
+    { label: 'Delete', icon: 'trash', danger: true, run: () => askDelete(c) },
+  ];
+}
+
+function folderMenu(f) {
+  return [
+    { label: 'New chat in this folder', icon: 'new', run: () => newChat({ folder: f.id }) },
+    { label: 'Rename', icon: 'pencil', run: () => renameFolder(f) },
+    { label: 'Delete folder', icon: 'trash', danger: true, run: () => deleteFolder(f) },
+  ];
+}
+
+function sortMenu() {
+  const mode = S.settings.chatSort || 'updated';
+  return [
+    { heading: 'Sort chats' },
+    ...SORTS.map((s) => ({ label: s.label, checked: s.id === mode, run: async () => { await saveSettings({ chatSort: s.id }); renderSidebar(); } })),
+    '-',
+    { label: 'New folder…', icon: 'folder', run: newFolder },
+  ];
+}
+
+/** A fresh chat; `folder` files it in a sidebar folder when it is first sent. */
+function newChat({ folder = '' } = {}) {
+  draft = { project: '', folder, dirs: [] };
+  openChat(null);
+}
+
+/* Attachments (composer) */
+
+const trayKey = () => current || '';
+const tray = () => trays.get(trayKey()) || [];
+
+function setTray(items, key = trayKey()) {
+  if (items.length) trays.set(key, items); else trays.delete(key);
+  if (key === trayKey()) renderTray();
+}
+
+function fileMeta(f) {
+  return [KIND[f.kind] || f.kind, fileSize(f.size), f.note].filter(Boolean).join(' · ');
+}
+
+function thumb(f) {
+  const t = el('span', 'att-thumb');
+  t.innerHTML = icon('file');
+  if (f?.kind === 'image') {
+    const show = (url) => { if (!url) return; const img = el('img'); img.src = url; img.alt = ''; t.replaceChildren(img); };
+    if (previews.has(f.id)) show(previews.get(f.id));
+    else window.api.attachPreview(f.id).then((url) => { previews.set(f.id, url); show(url); }, () => {});
+  }
+  return t;
+}
+
+function fileChip(f) {
+  const li = el('li', 'att');
+  const txt = el('span', 'att-text');
+  txt.append(el('span', 'att-name', f.name), el('span', 'att-meta', fileMeta(f)));
+  li.title = f.name;
+  li.append(thumb(f), txt);
+  return li;
+}
+
+function renderTray() {
+  const key = trayKey();
+  const items = tray();
+  const ul = $('tray');
+  ul.hidden = !items.length;
+  ul.replaceChildren(...items.map((it) => {
+    const li = it.file ? fileChip(it.file) : el('li', 'att');
+    if (!it.file) {
+      const t = el('span', 'att-thumb'); t.innerHTML = icon(it.busy ? 'file' : 'x');
+      const txt = el('span', 'att-text');
+      txt.append(el('span', 'att-name', it.name), el('span', 'att-meta', it.busy ? 'Adding…' : it.error));
+      li.append(t, txt);
+      li.title = it.error ? `${it.name}: ${it.error}` : it.name;
+    }
+    li.classList.toggle('bad', !!it.error && !it.busy);
+    li.classList.toggle('busy', !!it.busy);
+    if (it.error && !it.busy && it.retry) {
+      const r = el('button', 'att-btn', 'Retry');
+      r.type = 'button';
+      r.setAttribute('aria-label', `Retry ${it.name}`);
+      r.onclick = () => retryAttachment(key, it);
+      li.append(r);
+    }
+    const x = el('button', 'att-x icon-btn');
+    x.type = 'button';
+    x.innerHTML = icon('x', 'i sm');
+    x.setAttribute('aria-label', `Remove ${it.name}`);
+    x.onclick = () => removeAttachment(key, it);
+    li.append(x);
+    return li;
+  }));
+  const imgs = items.some((it) => it.file?.kind === 'image');
+  const ref = selected();
+  const p = providerOf(ref?.provider);
+  const m = p?.models?.find((x) => x.id === ref?.model);
+  const fact = m?.own?.imageInput ?? m?.facts?.imageInput;
+  ul.dataset.note = imgs && fact?.value !== true
+    ? `${fact ? 'This model doesn’t read images' : 'It isn’t known whether this model reads images'}, so images can’t be sent with it.` : '';
+  updateSend();
+  renderCtxLabel();
+}
+
+function addResults(results, key = trayKey()) {
+  const items = [...(trays.get(key) || [])];
+  for (const r of results) {
+    if (r.file && items.some((it) => it.file?.id === r.file.id)) continue;
+    items.push({ key: r.file?.id || r.retry || crypto.randomUUID(), file: r.file || null, name: r.name, error: r.error || '', retry: r.retry || '' });
+  }
+  setTray(items, key);
+  const bad = results.filter((r) => r.error);
+  if (bad.length) showError(bad.length === 1 ? bad[0].error : `${bad.length} files couldn’t be added. Hover over each for the reason.`);
+}
+
+async function retryAttachment(key, it) {
+  it.busy = true;
+  setTray(trays.get(key) || [], key);
+  let r;
+  try { r = await window.api.attachRetry(it.retry); } catch (e) { r = { name: it.name, error: String(e) }; }
+  const items = (trays.get(key) || []).filter((x) => x !== it);
+  setTray(items, key);
+  addResults([r], key);
+}
+
+function removeAttachment(key, it) {
+  setTray((trays.get(key) || []).filter((x) => x !== it), key);
+  if (it.file) window.api.attachDiscard(it.file.id);
+}
+
+$('attach-btn').onclick = async () => {
+  const key = trayKey();
+  $('attach-btn').disabled = true;
+  try { addResults(await window.api.attachPick(), key); } catch (e) { showError(String(e)); }
+  $('attach-btn').disabled = false;
+  $('input').focus();
+};
+window.api.onDropped((results) => addResults(results));
+window.api.onDragState((type) => { $('drop-hint').hidden = !(type === 'enter' || type === 'over'); });
+
+/* Context: project and workspace folders */
+
+const projects = () => S.settings.projects || [];
+
+function renderCtxLabel() {
+  const c = conv();
+  const pid = c ? c.project : draft.project;
+  const p = projects().find((x) => x.id === pid);
+  const own = c ? (c.workspaces || []).length : draft.dirs.length;
+  const n = (p?.folders.length || 0) + own;
+  const parts = [p?.name, n ? `${n} ${n === 1 ? 'folder' : 'folders'}` : ''].filter(Boolean);
+  if (c?.workspaceOff && n) parts.push('off');
+  $('ctx-label').textContent = parts.join(' · ');
+  $('ctx-btn').setAttribute('aria-label', parts.length ? `Context: ${parts.join(', ')}` : 'Add a project or folders');
+  $('ctx-btn').classList.toggle('on', parts.length > 0);
+}
+
+function excludedText(x) {
+  const bits = [];
+  if (x.sensitive) bits.push(`${x.sensitive} sensitive`);
+  if (x.skippedDirs) bits.push(`${x.skippedDirs} build or dependency folders`);
+  if (x.ignored) bits.push(`${x.ignored} ignored by .gitignore`);
+  if (x.links) bits.push(`${x.links} links`);
+  return bits.length ? `Skipped: ${bits.join(', ')}` : '';
+}
+
+async function renderCtx(refresh = false) {
+  const menu = $('ctx-menu');
+  const c = conv();
+  const forId = current;
+  if (!menu.children.length) menu.replaceChildren(el('p', 'ctx-empty', 'Loading…'));
+  let info;
+  try { info = await window.api.contextInfo(current || '', draft.project, draft.dirs, refresh); } catch (e) { menu.replaceChildren(el('p', 'ctx-empty', String(e))); return; }
+  if (forId !== current) return;
+  const out = [];
+
+  const sec = (title) => { const s = el('section', 'ctx-sec'); s.append(el('h3', '', title)); out.push(s); return s; };
+
+  const ps = sec('Project');
+  if (projects().length) {
+    const sel = el('select');
+    sel.setAttribute('aria-label', 'Project');
+    sel.append(new Option('No project', ''), ...projects().map((p) => new Option(p.name, p.id)));
+    sel.value = info.project?.id || '';
+    sel.onchange = async () => {
+      if (c) { try { Object.assign(c, await window.api.updateChat(c.id, { project: sel.value })); } catch (e) { showError(String(e)); } }
+      else draft.project = sel.value;
+      renderCtxLabel();
+      renderCtx();
+    };
+    ps.append(sel);
+    if (info.project?.hasInstructions) ps.append(el('p', 'ctx-note', 'The project’s instructions are sent with every message.'));
+  } else ps.append(el('p', 'ctx-note', 'No projects yet. Projects keep instructions and folders for related chats.'));
+  const manage = el('button', 'ctx-link', 'Manage projects in Settings');
+  manage.type = 'button';
+  manage.onclick = () => { menu.hidePopover(); openSettings('projects'); };
+  ps.append(manage);
+
+  const fs = sec('Folders');
+  if (!info.folders.length) fs.append(el('p', 'ctx-note', 'Add a folder and Lumen searches it for files related to each message, then sends short excerpts with their paths and line numbers.'));
+  const ul = el('ul', 'ctx-folders');
+  for (const f of info.folders) {
+    const li = el('li', f.status.problem ? 'bad' : '');
+    const t = el('div', 'ctx-ftext');
+    const name = el('span', 'ctx-fname', f.status.name);
+    name.title = f.status.path;
+    const scope = el('span', 'ctx-scope', f.scope === 'project' ? 'Project' : 'This chat');
+    const state = f.status.problem || [`${f.status.files.toLocaleString()} files${f.status.truncated ? ' (first part only)' : ''}`, excludedText(f.status.excluded)].filter(Boolean).join(' · ');
+    t.append(name, scope, el('span', 'ctx-fstate', state));
+    const open = el('button', 'icon-btn sm');
+    open.type = 'button';
+    open.innerHTML = icon('folder');
+    open.setAttribute('aria-label', `Open ${f.status.name} in Explorer`);
+    open.title = 'Open in Explorer';
+    open.onclick = () => window.api.openFolder(f.status.path).catch((e) => showError(String(e)));
+    li.append(t, open);
+    if (f.scope === 'chat') {
+      const rm = el('button', 'icon-btn sm');
+      rm.type = 'button';
+      rm.innerHTML = icon('x');
+      rm.setAttribute('aria-label', `Remove ${f.status.name} from this chat`);
+      rm.title = 'Remove from this chat';
+      rm.onclick = async () => {
+        try { await window.api.removeFolder(current || '', f.id); } catch (e) { return showError(String(e)); }
+        if (c) c.workspaces = (c.workspaces || []).filter((w) => w.id !== f.id);
+        else draft.dirs = draft.dirs.filter((d) => d !== f.id);
+        renderCtxLabel();
+        renderCtx();
+      };
+      li.append(rm);
+    }
+    ul.append(li);
+  }
+  fs.append(ul);
+  const row = el('div', 'ctx-row');
+  const add = el('button', 'ctx-btn2');
+  add.type = 'button';
+  add.innerHTML = icon('plus', 'i sm');
+  add.append('Add folder to this chat');
+  add.onclick = async () => {
+    let f;
+    try { f = await window.api.addFolder(current || ''); } catch (e) { return showError(String(e)); }
+    if (!f) return;
+    if (c) c.workspaces = [...(c.workspaces || []), f]; else draft.dirs.push(f.id);
+    renderCtxLabel();
+    renderCtx();
+  };
+  row.append(add);
+  if (info.folders.length) {
+    const re = el('button', 'ctx-btn2', 'Rescan');
+    re.type = 'button';
+    re.onclick = () => renderCtx(true);
+    row.append(re);
+  }
+  fs.append(row);
+  if (c && info.folders.length) {
+    const lab = el('label', 'ctx-check');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = !info.workspaceOff;
+    cb.onchange = async () => {
+      try { Object.assign(c, await window.api.updateChat(c.id, { workspaceOff: !cb.checked })); } catch (e) { showError(String(e)); }
+      renderCtxLabel();
+    };
+    lab.append(cb, 'Search these folders for this chat');
+    fs.append(lab);
+  }
+
+  const instr = info.instructionFiles ? info.folders.flatMap((f) => f.status.instructionFiles.map((n) => `${f.status.name}/${n}`)) : [];
+  if (instr.length) {
+    const s = sec('Instruction files');
+    s.append(el('p', 'ctx-note', `${instr.join(', ')}: sent as project context. They can’t override Lumen’s rules.`));
+  }
+
+  const files = tray().filter((it) => it.file).length + (c?.messages || []).reduce((n, m) => n + (m.files?.length || 0), 0);
+  if (files) sec('Attachments').append(el('p', 'ctx-note', `${files} ${files === 1 ? 'file' : 'files'} in this chat and the composer.`));
+
+  if (info.lastSources?.length) {
+    const s = sec('Last reply used');
+    const l = el('ul', 'ctx-sources');
+    l.append(...info.lastSources.map((x) => el('li', '', x.lines ? `${x.path}:${x.lines}` : x.path)));
+    s.append(l);
+  }
+  menu.replaceChildren(...out);
+}
+
+$('ctx-menu').addEventListener('toggle', (e) => { if (e.newState === 'open') renderCtx(); else $('ctx-menu').replaceChildren(); });
 
 /* Thread */
 
@@ -296,12 +751,17 @@ function setMarkdown(el, text) {
   decorateCode(el);
 }
 
-function userTurn(text) {
-  const el = document.createElement('div');
-  el.className = 'turn user';
-  el.textContent = text;
-  $('thread').append(el);
-  return el;
+function userTurn(text, files = []) {
+  const t = el('div', 'turn user');
+  if (files.length) {
+    const ul = el('ul', 'att-row');
+    ul.setAttribute('aria-label', 'Attachments');
+    ul.append(...files.map(fileChip));
+    t.append(ul);
+  }
+  if (text) t.append(el('div', 'utext', text));
+  $('thread').append(t);
+  return t;
 }
 
 function assistantTurn(text, ref) {
@@ -319,7 +779,22 @@ function assistantTurn(text, ref) {
   const usage = S.settings.behavior?.showUsage && ref?.usage?.input != null
     ? ` · ${ref.usage.input.toLocaleString()} in, ${(ref.usage.output ?? 0).toLocaleString()} out` : '';
   actions.querySelector('.model-tag').textContent = replyTag(ref, S.settings.providers) + usage;
-  el.append(body, actions);
+  el.append(body);
+  if (ref?.sources?.length) {
+    const d = document.createElement('details');
+    d.className = 'sources';
+    const s = document.createElement('summary');
+    s.textContent = `Used ${ref.sources.length} ${ref.sources.length === 1 ? 'excerpt' : 'excerpts'} from your folders`;
+    const ul = document.createElement('ul');
+    for (const x of ref.sources) {
+      const li = document.createElement('li');
+      li.textContent = x.lines ? `${x.path}:${x.lines}` : x.path;
+      ul.append(li);
+    }
+    d.append(s, ul);
+    el.append(d);
+  }
+  el.append(actions);
   el.dataset.raw = text;
   $('thread').append(el);
   return el;
@@ -330,7 +805,7 @@ function openChat(id) {
   closeRename();
   const c = conv();
   $('thread').replaceChildren();
-  (c?.messages || []).forEach((m) => (m.role === 'user' ? userTurn(textOf(m.parts)) : assistantTurn(textOf(m.parts), m)));
+  (c?.messages || []).forEach((m) => (m.role === 'user' ? userTurn(textOf(m.parts), m.files) : assistantTurn(textOf(m.parts), m)));
   if (live && live.convId === id) $('thread').append(live.userEl, live.el);
   const empty = !$('thread').children.length;
   $('main').classList.toggle('empty', empty);
@@ -341,8 +816,10 @@ function openChat(id) {
   if (c?.model && !l.available) { showError(`This chat's model, ${l.name}, can't be used: ${l.note}. Choose another model to continue.`); modelWarning = true; }
   else if (modelWarning) { showError(''); modelWarning = false; }
   setBusy(!!live && live.convId === id);
+  if ($('ctx-menu').matches(':popover-open')) $('ctx-menu').hidePopover();
   renderSidebar();
   renderModels();
+  renderTray();
   scrollDown();
   $('input').focus();
 }
@@ -358,7 +835,8 @@ function setBusy(busy) {
 }
 
 function updateSend() {
-  $('send').disabled = !$('send').classList.contains('stop') && !$('input').value.trim();
+  const ready = $('input').value.trim() || tray().some((it) => it.file);
+  $('send').disabled = !$('send').classList.contains('stop') && (!ready || tray().some((it) => it.busy));
 }
 
 function showError(msg) {
@@ -378,31 +856,40 @@ window.api.onDelta((convId, delta) => {
   });
 });
 
-async function send(text, retry = false) {
-  if (!text || live) return;
+async function send(text, retry = false, retryFiles = []) {
+  const key = trayKey();
+  const items = retry ? [] : trays.get(key) || [];
+  const files = retry ? retryFiles : items.filter((it) => it.file).map((it) => it.file);
+  if ((!text && !files.length) || live) return;
+  if (items.some((it) => it.error || it.busy)) return showError('Remove or retry the files that couldn’t be added, then send again.');
   const ref = selected();
   if (!S.settings.providers.length) return openSettings('providers');
   const l = modelLabel(ref, S.settings.providers);
   if (!l.available) return showError(l.name ? `${l.name} can't be used: ${l.note}. Choose another model.` : 'Choose a model first.');
   showError('');
+  const fresh = !current;
   const convId = current || crypto.randomUUID();
+  if (!retry) trays.delete(key);
   current = convId;
+  renderTray();
   $('main').classList.remove('empty');
   $('input').placeholder = 'Reply…';
   if (!retry) { $('input').value = ''; autosize(); }
 
-  const userEl = retry ? $('thread').lastElementChild.previousElementSibling : userTurn(text);
+  const userEl = retry ? $('thread').lastElementChild.previousElementSibling : userTurn(text, files);
   if (retry) $('thread').lastElementChild.remove();
   const el = assistantTurn('', null);
   el.classList.add('pending');
   el.querySelector('.msg-actions').insertAdjacentHTML('beforebegin', `<svg class="loader" aria-hidden="true"><use href="#i-logo"/></svg>`);
-  live = { convId, userEl, el, md: el.querySelector('.md'), buf: '', title: text.slice(0, 60) };
+  live = { convId, userEl, el, md: el.querySelector('.md'), buf: '', title: (text || files[0]?.name || '').slice(0, 60) };
   if (!$('title-text').textContent) $('title-text').textContent = live.title;
   setBusy(true);
   scrollDown();
 
   let res;
-  try { res = await window.api.send(convId, text, retry, ref.provider, ref.model); } catch (e) { res = { error: String(e) }; }
+  const extra = { files: files.map((f) => f.id) };
+  if (fresh) Object.assign(extra, draft);
+  try { res = await window.api.send(convId, text, retry, ref.provider, ref.model, extra); } catch (e) { res = { error: String(e) }; }
   cancelAnimationFrame(frame);
   live = null;
   setBusy(false);
@@ -411,11 +898,13 @@ async function send(text, retry = false) {
     S.conversations = [res.conv, ...S.conversations.filter((c) => c.id !== convId)];
     S.settings.recent = res.recent;
     pick = null;
+    if (fresh) draft = { project: '', folder: '', dirs: [] };
     if (current === convId) openChat(convId); else renderSidebar();
     if (res.note) showError(res.note);
     return;
   }
   // Failed or stopped: nothing was saved, so put the chat back as it was and return the text.
+  if (items.length) trays.set(key, items);
   if (current === convId) openChat(conv() ? convId : null);
   if (!retry) { $('input').value = text; autosize(); }
   if (res.error) showError(res.error);
@@ -493,7 +982,7 @@ $('thread').addEventListener('click', async (e) => {
   else if (btn.classList.contains('copy-msg')) await window.api.copy(btn.closest('.turn').dataset.raw);
   else if (btn.classList.contains('retry') && !live) {
     const users = conv()?.messages.filter((m) => m.role === 'user');
-    if (users?.length) send(textOf(users.at(-1).parts), true);
+    if (users?.length) send(textOf(users.at(-1).parts), true, users.at(-1).files || []);
     return;
   } else return;
   btn.classList.add('done');
@@ -507,7 +996,9 @@ $('chips').addEventListener('click', (e) => {
   $('input').focus();
   $('input').setSelectionRange(9e9, 9e9);
 });
-$('new-chat').onclick = () => openChat(null);
+$('new-chat').onclick = () => newChat();
+$('new-chat-sm').onclick = () => newChat();
+$('sort-btn').onclick = () => openMenu($('sort-menu'), $('sort-btn'), sortMenu());
 $('open-settings').onclick = () => openSettings('general');
 $('toggle-side').onclick = () => setCollapsed(!document.body.classList.contains('side-collapsed'));
 $('search').addEventListener('input', renderSidebar);
@@ -522,7 +1013,7 @@ $('title-input').addEventListener('blur', commitRename);
 
 // Shortcuts come from Settings > Shortcuts. None of them fire while a dialog is open.
 const actions = {
-  newChat: () => openChat(null),
+  newChat: () => newChat(),
   search: () => $('search').focus(),
   settings: () => openSettings('general'),
   newWindow: () => window.api.newWindow(),
@@ -557,6 +1048,8 @@ window.addEventListener('lumen:settings-changed', async () => {
 window.api.onChanged(async () => {
   await load();
   if (current && !conv() && live?.convId !== current) current = null;
+  if (draft.project && !projects().some((p) => p.id === draft.project)) draft.project = '';
+  if (draft.folder && !folders().some((f) => f.id === draft.folder)) draft.folder = '';
   openChat(current);
 });
 

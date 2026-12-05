@@ -16,8 +16,17 @@ fn input(msgs: &[crate::chat::Message]) -> Vec<Value> {
             ("assistant", "output_text")
         };
         let text = m.text();
+        let mut content = vec![];
         if !text.is_empty() {
-            out.push(json!({"role": role, "content": [{"type": kind, "text": text}]}));
+            content.push(json!({"type": kind, "text": text}));
+        }
+        for p in &m.parts {
+            if let Part::Image { media_type, data } = p {
+                content.push(json!({"type": "input_image", "image_url": format!("data:{media_type};base64,{data}")}));
+            }
+        }
+        if !content.is_empty() {
+            out.push(json!({"role": role, "content": content}));
         }
         for p in &m.parts {
             match p {

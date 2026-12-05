@@ -75,6 +75,12 @@ export async function startMock(port = 0) {
         const send = sse(res);
         return drip(text, (t) => send({ candidates: [{ content: { role: 'model', parts: [{ text: t }] } }] }), () => { send({ candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 4 } }); res.end(); });
       }
+      // A local server with no key (like Ollama), used by e2e/workspace.mjs.
+      if (url.pathname.startsWith('/lo/')) {
+        if (url.pathname.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"vision-test"},{"id":"text-test"}]}'); }
+        const send = sse(res);
+        return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }); send('[DONE]'); res.end(); });
+      }
       res.writeHead(404); res.end();
     });
   }).listen(port, '127.0.0.1');

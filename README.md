@@ -109,6 +109,15 @@ Facts that a provider does not report and the user has not set are displayed exp
 
 *Note: All screenshots above were captured from Lumen running against a local mock server with demo accounts (`Personal`, `Work`, `Competition`). No real API keys or personal conversations are shown.*
 
+### Files, folders and projects
+
+- Attach text, code, PDF, Word, Excel, PowerPoint and image files from the paperclip or by dropping them on the window. Images go only to models that read images.
+- Add local folders to a chat or a project: Lumen searches them for files related to each message and sends short excerpts with paths and line numbers. Sensitive files, `.gitignore` entries and build folders are skipped. Lumen only reads.
+- Projects hold instructions and default folders for related chats. `LUMEN.md` and `AGENTS.md` are read as project context.
+- Organize chats in sidebar folders and sort them by date or name.
+
+Details: [docs/workspace.md](docs/workspace.md).
+
 ### Conversation experience
 
 - Streaming replies rendered as sanitized Markdown (`marked` + `DOMPurify`) with syntax-labelled code blocks and one-click copy.
@@ -128,7 +137,7 @@ Lumen provides prebuilt 64-bit Windows installers on the [GitHub Releases](https
    - **`Lumen_<version>_x64_en-US.msi` (MSI)** — Machine-wide installation, requires administrator privileges. Useful for shared or managed systems.
 3. *(Optional)* Verify the download against `SHA256SUMS.txt` from the same release using PowerShell:
    ```powershell
-   Get-FileHash .\Lumen_0.1.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Lumen_0.2.0_x64-setup.exe -Algorithm SHA256
    ```
 4. Run the downloaded installer and follow the setup steps.
    - Because the installers are **not code-signed**, Windows SmartScreen may display *"Windows protected your PC"*. Click **More info** → **Run anyway** only after confirming the installer came from `Mythiosss/Lumen` Releases and its SHA-256 hash matches.
@@ -177,7 +186,7 @@ See [docs/integrations.md](docs/integrations.md) for endpoint details, verified 
 - **Credential isolation:** API keys and secret headers are stored in Windows Credential Manager (`app.lumen.desktop`) and never leave the Rust backend or appear in `settings.json`, `conversations.json`, backups, exports, or error logs.
 - **Destination binding and redirect safety:** Credentials are bound to the exact base URL origin, endpoint origin, proxy, and TLS setting they were saved with, and HTTP redirects to another origin are blocked.
 - **Redaction and minimal network log:** Provider error responses are scrubbed of known secrets and credential query parameters before display. The optional network log stays in memory only and records timestamps, methods, query-stripped URLs, HTTP status codes, and timings.
-- **Local storage and deletion:** Settings and chats are saved locally in `%APPDATA%\app.lumen.desktop` (`settings.json` and `conversations.json`). Lumen contains no telemetry, analytics, or account system. Use **Settings → Data & Storage → Delete all Lumen data** to wipe both local files and stored credentials.
+- **Local storage and deletion:** Settings and chats are saved locally in `%APPDATA%\app.lumen.desktop` (`settings.json` and `conversations.json`), with copies of attached files in its `files` folder. Lumen contains no telemetry, analytics, or account system. Use **Settings → Data & Storage → Delete all Lumen data** to wipe local files, attachment copies and stored credentials.
 
 These protections reflect the project's architecture and automated test suite. **No independent third-party security audit has been performed.** Read [docs/security.md](docs/security.md) for the complete threat model and known limits.
 
@@ -230,11 +239,13 @@ End-to-end tests require a debug build with WebView2 remote debugging enabled (s
 ```powershell
 node e2e/run.mjs <path-to-debug-lumen.exe>
 node e2e/dialog.mjs <path-to-debug-lumen.exe>
+node e2e/workspace.mjs <path-to-debug-lumen.exe>
 ```
 
 ## Documentation
 
 - [docs/install.md](docs/install.md) — Windows installation, verification, updates, and uninstallation
+- [docs/workspace.md](docs/workspace.md) — Attachments, workspace folders, projects and chat folders
 - [docs/integrations.md](docs/integrations.md) — Provider protocols, endpoints, and capability field mapping
 - [docs/security.md](docs/security.md) — Threat model, mitigations, and security review notes
 - [docs/verification.md](docs/verification.md) — Automated checks, end-to-end setup, and manual acceptance checklist

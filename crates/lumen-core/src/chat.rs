@@ -26,9 +26,10 @@ impl Protocol {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
+    #[default]
     User,
     Assistant,
 }
@@ -56,6 +57,11 @@ pub enum Part {
         protocol: Protocol,
         value: Value,
     },
+    /// An image for the model, base64. Only in prepared requests: saved messages refer to files instead.
+    Image {
+        media_type: String,
+        data: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -66,7 +72,7 @@ pub struct Usage {
     pub output: Option<u64>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Message {
     pub role: Role,
     pub parts: Vec<Part>,
@@ -78,6 +84,12 @@ pub struct Message {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// Files attached to a user message (stored copies, see files.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::files::FileRef>,
+    /// Workspace excerpts an assistant reply was given, so the user can see what it was based on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<crate::workspace::SourceRef>,
 }
 
 impl Message {
@@ -85,9 +97,7 @@ impl Message {
         Message {
             role: Role::User,
             parts: vec![Part::Text { text: text.into() }],
-            model: None,
-            provider: None,
-            usage: None,
+            ..Default::default()
         }
     }
 

@@ -26,12 +26,14 @@ pub struct AppState {
     pub store: Mutex<Store>,
     pub running: Mutex<HashMap<String, oneshot::Sender<()>>>,
     pub creds: Box<dyn CredentialStore>,
+    pub pending: Mutex<crate::context::Pending>,
+    pub cache: std::sync::Arc<lumen_core::workspace::Cache>,
 }
 
 type Res<T> = Result<T, String>;
 
 /// Tells every window something changed so they can refresh; `source` skips the sender.
-fn changed(app: &AppHandle, source: &str, what: &str) {
+pub fn changed(app: &AppHandle, source: &str, what: &str) {
     let _ = app.emit("lumen:changed", json!({"what": what, "source": source}));
 }
 
@@ -101,6 +103,9 @@ pub async fn settings_update(
     if patch.get("providers").is_some() {
         return Err("Providers are changed with the provider editor.".into());
     }
+    if patch.get("projects").is_some() {
+        return Err("Projects are changed in Settings → Projects.".into());
+    }
     let (new, expiring) = {
         let st = state.store.lock().unwrap();
         let mut v = serde_json::to_value(&st.settings).map_err(|e| e.to_string())?;
@@ -144,7 +149,23 @@ pub async fn settings_update(
         let retention_changed = new.privacy.retention_days != st.settings.privacy.retention_days;
         st.settings = new;
         st.save_settings()?;
-        if retention_changed && st.apply_retention(now_ms()) > 0 {
+        let folders: std::collections::HashSet<String> = st
+            .settings
+            .chat_folders
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        let mut orphaned = false;
+        for c in st
+            .convs
+            .iter_mut()
+            .filter(|c| !c.folder.is_empty() && !folders.contains(&c.folder))
+        {
+            // A deleted folder's chats move to Unfiled.
+            c.folder.clear();
+            orphaned = true;
+        }
+        if (retention_changed && st.apply_retention(now_ms()) > 0) || orphaned {
             st.save_convs()?;
             changed(&app, window.label(), "conversations");
         }
@@ -389,11 +410,16 @@ pub async fn chat_send(
     retry: bool,
     provider: String,
     model: String,
+    files: Option<Vec<String>>,
+    project: Option<String>,
+    folder: Option<String>,
+    dirs: Option<Vec<String>>,
 ) -> Res<Value> {
-    if text.trim().is_empty() {
+    let file_ids = files.unwrap_or_default();
+    if text.trim().is_empty() && file_ids.is_empty() {
         return Ok(json!({"error": "Type a message first."}));
     }
-    let (p, prepared, mut history) = {
+    let (p, mut history, conv, settings, images, window_size) = {
         let st = state.store.lock().unwrap();
         let Some(p) = st
             .settings
@@ -421,22 +447,85 @@ pub async fn chat_send(
                 json!({"error": "This chat uses another account. Choose the account in the model menu first."}),
             );
         }
+        let mut conv = conv;
+        if st.convs.iter().all(|c| c.id != conv_id) {
+            // A new chat: the project, sidebar folder and workspace folders chosen before the first message.
+            conv.project = project
+                .filter(|id| st.settings.projects.iter().any(|p| &p.id == id))
+                .unwrap_or_default();
+            conv.folder = folder
+                .filter(|id| st.settings.chat_folders.iter().any(|f| &f.id == id))
+                .unwrap_or_default();
+        }
         let mut history = conv.messages.clone();
+        let mut known = vec![];
         if retry {
             // Retry replaces the last exchange; the stored chat is only changed if the new reply succeeds.
-            history.truncate(history.len().saturating_sub(2));
+            let cut = history.len().saturating_sub(2);
+            known = history[cut..]
+                .iter()
+                .flat_map(|m| m.files.clone())
+                .collect();
+            history.truncate(cut);
         }
-        history.push(Message::user(&text));
-        let prepared = engine::prepare(
-            &st.settings,
-            &p,
-            &model,
-            &conv,
-            history.clone(),
-            &Params::default(),
-        );
-        (p, prepared, history)
+        let mut msg = Message::user(&text);
+        msg.files = match crate::context::take_files(&state, &file_ids, &known) {
+            Ok(f) => f,
+            Err(e) => return Ok(json!({"error": e})),
+        };
+        history.push(msg);
+        let cfg = p.model(&model);
+        let images = cfg.and_then(|m| m.image_input());
+        let window_size = cfg.and_then(|m| m.context());
+        (p, history, conv, st.settings.clone(), images, window_size)
     };
+    let mut conv = conv;
+    if !state
+        .store
+        .lock()
+        .unwrap()
+        .convs
+        .iter()
+        .any(|c| c.id == conv_id)
+    {
+        conv.workspaces = crate::context::take_dirs(&state, &dirs.unwrap_or_default());
+    }
+    let data = state.store.lock().unwrap().dir.clone();
+    let mut request = history.clone();
+    let mut notes = match engine::attach(&data, &mut request, images) {
+        Ok(n) => n,
+        Err(e) => return Ok(json!({"error": e})),
+    };
+    let mut sources = vec![];
+    let folders: Vec<_> = if conv.workspace_off {
+        vec![]
+    } else {
+        crate::context::folders_for(&settings, &conv.project, &conv.workspaces)
+            .into_iter()
+            .map(|(_, f)| f)
+            .collect()
+    };
+    let mut block = String::new();
+    if !folders.is_empty() {
+        // shortcut: a fifth of the window at ~3 characters per token, between 8k and 60k characters.
+        let budget = window_size.map_or(24_000, |w| (w as usize * 3 / 5).clamp(8_000, 60_000));
+        let read = engine::project_of(&settings, &conv).is_none_or(|p| p.instruction_files);
+        let (b, s, n) =
+            crate::context::gather(state.cache.clone(), folders, read, text.clone(), budget).await;
+        block = b;
+        sources = s;
+        notes.extend(n);
+    }
+    engine::add_context(&mut request, &block);
+    let has_data = engine::has_file_content(&history, &block);
+    let mut prepared = engine::prepare(&settings, &p, &model, &conv, request, &Params::default());
+    if has_data {
+        prepared.system = if prepared.system.is_empty() {
+            engine::DATA_RULE.to_string()
+        } else {
+            format!("{}\n\n{}", engine::DATA_RULE, prepared.system)
+        };
+    }
     let secret = match secrets::for_request(state.creds.as_ref(), &p) {
         Ok(s) => s,
         Err(e) => return Ok(json!({"error": e})),
@@ -476,7 +565,7 @@ pub async fn chat_send(
             json!({"error": format!("{}: the model returned an empty reply (stopped: {}). Try again or raise the output limit.", p.name, reply.stop.unwrap_or_default())}),
         );
     }
-    let note = match reply.stop.as_deref() {
+    let mut note = match reply.stop.as_deref() {
         Some("refusal") => "The model declined to answer this request.".to_string(),
         Some("max_tokens") => "The reply hit the output limit and was cut off.".to_string(),
         _ if prepared.dropped > 0 => format!(
@@ -485,23 +574,47 @@ pub async fn chat_send(
         ),
         _ => String::new(),
     };
+    for n in notes {
+        if !note.is_empty() {
+            note.push(' ');
+        }
+        note += &n;
+    }
     history.push(Message {
         role: Role::Assistant,
         parts: reply.parts,
         model: Some(model.clone()),
         provider: Some(p.id.clone()),
         usage: Some(reply.usage),
+        sources,
+        ..Default::default()
     });
 
     let mut st = state.store.lock().unwrap();
+    {
+        let mut pending = state.pending.lock().unwrap();
+        for f in history.iter().flat_map(|m| m.files.iter()) {
+            pending.files.remove(&f.id);
+        }
+    }
     let now = now_ms();
     let mut conv = match st.convs.iter().position(|c| c.id == conv_id) {
         Some(i) => st.convs.remove(i),
         None => Conversation {
             id: conv_id.clone(),
-            title: text.trim().chars().take(60).collect(),
+            title: match text.trim() {
+                "" => history
+                    .last()
+                    .and_then(|m| m.files.first())
+                    .map(|f| f.name.clone())
+                    .unwrap_or_default(),
+                t => t.to_string(),
+            }
+            .chars()
+            .take(60)
+            .collect(),
             created: now,
-            ..Default::default()
+            ..conv
         },
     };
     conv.messages = history;
@@ -541,7 +654,7 @@ pub fn chat_update(
         return Err("That chat no longer exists.".into());
     };
     let mut v = serde_json::to_value(&st.convs[i]).map_err(|e| e.to_string())?;
-    for k in ["id", "messages", "created", "updated"] {
+    for k in ["id", "messages", "created", "updated", "workspaces"] {
         if patch.get(k).is_some() {
             return Err(format!("“{k}” can't be changed."));
         }
@@ -550,6 +663,12 @@ pub fn chat_update(
     let mut c: Conversation =
         serde_json::from_value(v).map_err(|e| format!("That value isn't valid here ({e})."))?;
     c.params.validate()?;
+    if !c.project.is_empty() && !st.settings.projects.iter().any(|p| p.id == c.project) {
+        return Err("That project no longer exists.".into());
+    }
+    if !c.folder.is_empty() && !st.settings.chat_folders.iter().any(|f| f.id == c.folder) {
+        return Err("That folder no longer exists.".into());
+    }
     c.title = c.title.trim().chars().take(120).collect();
     if c.title.is_empty() {
         c.title = st.convs[i].title.clone();
@@ -602,6 +721,7 @@ pub async fn chat_delete(
         let mut st = state.store.lock().unwrap();
         st.convs.retain(|c| c.id != id);
         st.save_convs()?;
+        crate::context::collect_garbage(&st, &state.pending.lock().unwrap());
         changed(&app, window.label(), "conversations");
         Ok(true)
     })();
@@ -917,6 +1037,12 @@ pub async fn data_delete_all(
                     .map_err(|e| format!("Could not delete {}: {e}", path.display()))?;
             }
         }
+        let stored = lumen_core::files::dir(&st.dir);
+        if stored.exists() {
+            std::fs::remove_dir_all(&stored)
+                .map_err(|e| format!("Could not delete {}: {e}", stored.display()))?;
+        }
+        *state.pending.lock().unwrap() = Default::default();
         st.settings = fresh;
         st.settings.normalize();
         st.convs.clear();

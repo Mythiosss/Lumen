@@ -27,6 +27,13 @@
     <symbol id="i-write" viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M14.5 4.5a2.1 2.1 0 0 1 3 3L9 16l-4 1 1-4z"/></symbol>
     <symbol id="i-learn" viewBox="0 0 24 24"><path d="M4 18.5V5.5A1.5 1.5 0 0 1 5.5 4H20v13H5.5A1.5 1.5 0 0 0 4 18.5 1.5 1.5 0 0 0 5.5 20H20"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m15.5 17 5-5-5-5M8.5 7l-5 5 5 5"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11.5-7.8 7.8a5 5 0 0 1-7.1-7.1l8.2-8.2a3.4 3.4 0 0 1 4.8 4.8l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 5v14M4 16l3 3 3-3M14 7h6M14 12h4.5M14 17h3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.5 3.5H7A2 2 0 0 0 5 5.5v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M13.5 3.5V9H19"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/></symbol>
     <symbol id="i-life" viewBox="0 0 24 24"><path d="M5 10h12v4a6 6 0 0 1-6 6h0a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M9 4v3M13 4v3"/></symbol>
   </svg>
 
@@ -44,8 +51,14 @@
       <svg class="i"><use href="#i-search"/></svg>
       <input id="search" class="txt" type="search" placeholder="Search chats" aria-label="Search chats">
     </label>
-    <div class="label txt" id="recents-label">Recents</div>
-    <ul id="chats" class="chats txt" aria-labelledby="recents-label"></ul>
+    <div class="side-tools txt">
+      <span class="label" id="recents-label">Chats</span>
+      <button type="button" id="sort-btn" class="icon-btn sm" aria-haspopup="menu" aria-label="Sort and organize chats" title="Sort and organize"><svg class="i"><use href="#i-sort"/></svg></button>
+      <button type="button" id="new-chat-sm" class="icon-btn sm" aria-label="New chat" title="New chat"><svg class="i"><use href="#i-plus"/></svg></button>
+    </div>
+    <div id="sort-menu" class="menu side-menu" popover role="menu" aria-label="Sort and organize"></div>
+    <div id="chats" class="chats txt" role="navigation" aria-labelledby="recents-label"></div>
+    <div id="row-menu" class="menu side-menu" popover role="menu"></div>
     <button id="open-settings" class="nav-row settings-row" title="Settings (Ctrl+,)" aria-describedby="key-state">
       <svg class="i"><use href="#i-settings"/></svg><span class="txt">Settings</span><span id="key-state" class="row-note txt"></span>
     </button>
@@ -80,8 +93,13 @@
     <div class="dock">
       <form id="composer" class="composer">
         <div id="error" class="error" role="alert" hidden></div>
+        <ul id="tray" class="tray" aria-label="Attachments" hidden></ul>
         <textarea id="input" rows="1" placeholder="How can I help you today?" aria-label="Message"></textarea>
         <div class="tools">
+          <button type="button" id="attach-btn" class="tool-btn" aria-label="Attach files" title="Attach files"><svg class="i"><use href="#i-clip"/></svg></button>
+          <button type="button" id="ctx-btn" class="tool-btn ctx-btn" popovertarget="ctx-menu" aria-haspopup="dialog" title="Project and folders"><svg class="i"><use href="#i-layers"/></svg><span id="ctx-label"></span></button>
+          <div id="ctx-menu" class="menu ctx-menu" popover role="dialog" aria-label="Context for this chat"></div>
+          <span class="spacer"></span>
           <button type="button" id="model-btn" class="model-btn" popovertarget="model-menu" aria-haspopup="menu">
             <span id="model-name">Choose a model</span><svg class="i sm"><use href="#i-chevron"/></svg>
           </button>
@@ -99,6 +117,15 @@
       </div>
     </div>
   </main>
+
+  <dialog id="name-dialog" aria-labelledby="name-title">
+    <form method="dialog" id="name-form">
+      <h2 id="name-title"></h2>
+      <label><span id="name-label">Name</span><input id="name-input" maxlength="120" autocomplete="off"></label>
+      <div class="actions"><button type="button" id="name-cancel">Cancel</button><button class="primary" id="name-ok">Save</button></div>
+    </form>
+  </dialog>
+  <div id="drop-hint" class="drop-hint" hidden><div>Drop files to attach them</div></div>
 
   <div id="settings-root"></div>
 

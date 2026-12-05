@@ -11,6 +11,8 @@ import type { ProvidersChanged } from './bindings/ProvidersChanged';
 import type { SecretInput } from './bindings/SecretInput';
 import type { SettingsView } from './bindings/SettingsView';
 import type { Step } from './bindings/Step';
+import type { Project } from './bindings/Project';
+import type { Status } from './bindings/Status';
 
 type Tauri = {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
@@ -47,6 +49,14 @@ export const api = {
   netlog: () => invoke<LogEntry[]>('netlog_get'),
   netlogClear: () => invoke<void>('netlog_clear'),
   about: () => invoke<About>('about'),
+  projectSave: (project: Project) => invoke<[SettingsView, string]>('project_save', { project }),
+  /** Rust asks first; false when the person cancels. */
+  projectDelete: (id: string) => invoke<boolean>('project_delete', { id }),
+  /** Rust opens the folder picker; null when the person cancels. */
+  projectAddFolder: (id: string) => invoke<SettingsView | null>('project_add_folder', { id }),
+  projectRemoveFolder: (id: string, folderId: string) => invoke<SettingsView>('project_remove_folder', { id, folderId }),
+  folderStatus: (path: string, refresh = false) => invoke<Status>('folder_status', { path, refresh }),
+  folderOpen: (path: string) => invoke<void>('folder_open', { path }),
   /** Changes made in another window. */
   onChanged: (fn: () => void) =>
     tauri().event.listen('lumen:changed', (e) => e.payload.source !== label && fn()),

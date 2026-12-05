@@ -27,7 +27,22 @@ pub(super) fn messages(system: &str, msgs: &[crate::chat::Message]) -> Vec<Value
                         out.push(json!({"role": "tool", "tool_call_id": id, "content": content}));
                     }
                 }
-                if !text.is_empty() {
+                let images: Vec<Value> = m
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Image { media_type, data } => Some(json!({"type": "image_url", "image_url": {"url": format!("data:{media_type};base64,{data}")}})),
+                        _ => None,
+                    })
+                    .collect();
+                if !images.is_empty() {
+                    let mut content = vec![];
+                    if !text.is_empty() {
+                        content.push(json!({"type": "text", "text": text}));
+                    }
+                    content.extend(images);
+                    out.push(json!({"role": "user", "content": content}));
+                } else if !text.is_empty() {
                     out.push(json!({"role": "user", "content": text}));
                 }
             }

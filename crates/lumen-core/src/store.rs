@@ -42,6 +42,27 @@ pub struct Conversation {
     pub model: String,
     pub params: Params,
     pub instructions: ConvInstructions,
+    /// Project id, or empty. The project supplies instructions and default folders.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    /// Sidebar chat folder id, or empty for Unfiled.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    /// Folders added to this chat only. They never change the project's folders.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<crate::config::WorkspaceFolder>,
+    /// Workspace folders are not searched for this chat.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_off: bool,
+}
+
+impl Conversation {
+    /// Every attachment id the chat still points to.
+    pub fn file_ids(&self) -> impl Iterator<Item = &str> {
+        self.messages
+            .iter()
+            .flat_map(|m| m.files.iter().map(|f| f.id.as_str()))
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -271,6 +292,7 @@ pub fn migrate_legacy(v: &Value) -> (Settings, Vec<Conversation>) {
                         provider: model.as_ref().map(|_| "anthropic".to_string()),
                         model,
                         usage: None,
+                        ..Default::default()
                     }
                 })
                 .collect();
@@ -324,6 +346,12 @@ pub fn import(v: &Value, existing: &[Conversation]) -> Result<Vec<Conversation>,
         if c.title.trim().is_empty() {
             c.title = "Imported chat".into();
         }
+        // A file from elsewhere must not choose local folders for Lumen to read, or this
+        // computer's projects and sidebar folders.
+        c.workspaces.clear();
+        c.workspace_off = false;
+        c.project.clear();
+        c.folder.clear();
     }
     Ok(convs)
 }
@@ -453,6 +481,62 @@ mod tests {
         assert_eq!(s.settings.appearance.font_size, 18);
         assert!(dir.join("settings.backup-v99.json").exists());
         assert_eq!(s.notices.len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imported_chats_bring_no_folders_or_project() {
+        let v = json!({"conversations": [{"id": "x", "title": "T", "project": "p1", "folder": "f1",
+            "workspaces": [{"id": "w", "path": "C:/Users/someone/.ssh"}], "workspaceOff": true}]});
+        let c = &import(&v, &[]).unwrap()[0];
+        assert!(
+            c.workspaces.is_empty()
+                && c.project.is_empty()
+                && c.folder.is_empty()
+                && !c.workspace_off
+        );
+    }
+
+    #[test]
+    fn schema_2_upgrades_to_3_without_touching_providers_or_chats() {
+        let dir = tempdir("v2");
+        let settings = r#"{"version": 2, "providers": [{"id": "p1", "service": "openai", "name": "OpenAI", "label": "Work", "protocol": "openai", "defaultModel": "gpt-5", "models": [{"id": "gpt-5"}]}], "lastConversation": "c1"}"#;
+        let convs = r#"{"version": 2, "conversations": [{"id": "c1", "title": "Old", "created": 1, "updated": 2, "messages": [{"role": "user", "parts": [{"type": "text", "text": "hi"}]}]}]}"#;
+        fs::write(dir.join("settings.json"), settings).unwrap();
+        fs::write(dir.join("conversations.json"), convs).unwrap();
+        let s = Store::load(&dir, &crate::secrets::MemoryStore::default());
+        assert!(s.notices.is_empty(), "{:?}", s.notices);
+        assert_eq!(s.settings.providers[0].label, "Work");
+        assert!(s.settings.projects.is_empty() && s.settings.chat_folders.is_empty());
+        assert_eq!(s.settings.chat_sort, crate::config::ChatSort::Updated);
+        let c = &s.convs[0];
+        assert!(
+            c.project.is_empty()
+                && c.folder.is_empty()
+                && c.workspaces.is_empty()
+                && !c.workspace_off
+        );
+        assert!(c.messages[0].files.is_empty());
+        assert!(
+            dir.join("settings.backup-v2.json").exists(),
+            "the v2 file is kept for a downgrade"
+        );
+        s.save_settings().unwrap();
+        s.save_convs().unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(saved["version"], SCHEMA_VERSION);
+        // Empty new fields are left out of the chat file, so an older Lumen reads it unchanged.
+        let chats = fs::read_to_string(dir.join("conversations.json")).unwrap();
+        assert!(
+            !chats.contains("workspaces")
+                && !chats.contains("\"files\"")
+                && !chats.contains("\"folder\"")
+        );
+        // Loading again changes nothing.
+        let again = Store::load(&dir, &crate::secrets::MemoryStore::default());
+        assert_eq!(again.settings, s.settings);
+        assert_eq!(again.convs, s.convs);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -138,6 +138,7 @@ pub(crate) mod testutil {
                 model: None,
                 provider: None,
                 usage: None,
+                ..Default::default()
             },
             Message {
                 role: Role::User,
@@ -150,6 +151,7 @@ pub(crate) mod testutil {
                 model: None,
                 provider: None,
                 usage: None,
+                ..Default::default()
             },
             Message {
                 role: Role::Assistant,
@@ -165,6 +167,7 @@ pub(crate) mod testutil {
                 model: None,
                 provider: None,
                 usage: None,
+                ..Default::default()
             },
             Message::user("Thanks"),
         ]
@@ -197,5 +200,71 @@ pub(crate) mod testutil {
         }
         d.finish(&mut r);
         (r, shown)
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::chat::{ChatRequest, Message, Part, Sampling};
+    use serde_json::json;
+
+    fn body(a: &dyn Adapter) -> Value {
+        let mut m = Message::user("What is this?");
+        m.parts.push(Part::Image {
+            media_type: "image/png".into(),
+            data: "iVBOR".into(),
+        });
+        let msgs = [m];
+        let s = Sampling::default();
+        let req = ChatRequest {
+            model: "m",
+            system: "",
+            messages: &msgs,
+            sampling: &s,
+            stream: false,
+        };
+        a.body(&Provider::default(), &req)
+    }
+
+    #[test]
+    fn each_protocol_sends_an_image_in_its_own_format() {
+        let o = body(&openai::OpenAi);
+        assert_eq!(
+            o["messages"][0]["content"],
+            json!([
+                {"type": "text", "text": "What is this?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBOR"}}
+            ])
+        );
+        let r = body(&responses::Responses);
+        assert_eq!(
+            r["input"][0]["content"][1],
+            json!({"type": "input_image", "image_url": "data:image/png;base64,iVBOR"})
+        );
+        let a = body(&anthropic::Anthropic);
+        assert_eq!(
+            a["messages"][0]["content"][1],
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBOR"}})
+        );
+        let g = body(&gemini::Gemini);
+        assert_eq!(
+            g["contents"][0]["parts"][1],
+            json!({"inlineData": {"mimeType": "image/png", "data": "iVBOR"}})
+        );
+        // Without images, Chat Completions keeps the plain string form.
+        let plain = [Message::user("hi")];
+        let s = Sampling::default();
+        let req = ChatRequest {
+            model: "m",
+            system: "",
+            messages: &plain,
+            sampling: &s,
+            stream: false,
+        };
+        assert_eq!(
+            openai::OpenAi.body(&Provider::default(), &req)["messages"][0]["content"],
+            json!("hi")
+        );
     }
 }
