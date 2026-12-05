@@ -42,7 +42,8 @@ node e2e/dialog.mjs target/debug/lumen.exe [screenshot folder]
 ```
 
 - `run.mjs` drives the app through DevTools with real key events (CDP input). It answers confirmations with the debug-only `LUMEN_E2E_CONFIRM=yes` switch.
-- `dialog.mjs` runs without that switch. It answers Lumen's confirmation window with **OS-level key presses** (PowerShell `SendKeys`), so do not use the keyboard or mouse while it runs. It also drives the system file picker for the restore check.
+- `dialog.mjs` runs without that switch. It answers Lumen's confirmation window with real key presses sent **only to that window's page** over DevTools (`Input.dispatchKeyEvent`: trusted events with their default actions, such as Tab moving focus and Enter pressing the focused button). Before each key it checks that the page is the confirmation window showing the expected title. Nothing is typed at the OS level, so the run cannot type into another app, and it is safe to keep working while it runs. (Until 2026-12-05 it used OS-level SendKeys to the foreground window and failed at random steps when another window took focus.)
+- The system file picker in the restore check cannot be pressed without OS keyboard input aimed at the foreground window. Debug builds therefore accept `LUMEN_E2E_PICK=<file>`, which makes the open-file picker return that file; release builds always show the picker. **Manual check before a release:** Settings → Data → Restore, pick a backup in the real picker, and confirm the restore dialog appears.
 - Both refuse to run if Lumen settings already exist in `%APPDATA%pp.lumen.desktop`. At the end they delete their data and remove only the credential entries their own run created, and they fail if any were left. The mock providers can also run on their own for manual testing: `node e2e/mock.mjs 8787` prints the base URLs and test keys.
 
 The `cmdkey /list` output is garbled in Git Bash (a `grep` there finds nothing even when entries exist). Check credential entries from PowerShell.
@@ -305,3 +306,32 @@ Size: core and shell together 5,992 lines of Rust. The shell is 971 of those (`c
 | Tested (automated) | Rust (63), svelte-check, UI unit tests (8), e2e (31), confirmation window e2e with OS key presses (10), release build |
 | Manually verified | None by a person. Claude inspected screenshots of Settings, the sidebar and the confirmation dialog in both themes. |
 | Not yet verified | Items in "Not verified", plus the open items from Phase 1 (independent security review, single-instance guard, benchmarks) |
+
+### Stages B1–D: what is automated and what a person must still check (2026-12-05)
+
+**Automated (Stage D run)**
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `npm run check` | 72 passed (69 + 3); clean; clean; 0 errors |
+| `node e2e/dialog.mjs` | 11 checks, 3 of 3 runs |
+| `npx tauri build` | MSI and NSIS built |
+| `npm run test:ui` | 22 tests, including `facts.test.ts` and account isolation in `picker.test.ts` |
+| `node e2e/run.mjs` | 35 checks, passed 3 of 3 runs, including "Stage D": two Mistral accounts with different lists and facts, isolation, user override set and cleared, picker opened with no network request, exact model id sent |
+| Picker timing (debug build, 5–250 entries with facts) | opens in 9–26 ms (B2: 6–27 ms); search 1.7–12 ms; 64 ms at 640×480, 1.5× DPI; details line updates in 0.04 ms per hover |
+
+**Manual acceptance checklist (not yet done by a person)**
+
+1. Connections: add a second account to a service, name it, and check the key is asked for again (never copied).
+2. Delete one of two accounts: the other keeps working; chats of the deleted one explain why they can't send.
+3. Composer picker: search by model, service and account; pick with the keyboard only (arrows, Enter, Esc); the button names the account.
+4. Type a draft, open the picker and choose a model: the draft must not be sent.
+5. With two accounts of one service, send from each and check (provider dashboard or usage page) that each request was billed to the chosen account.
+6. Settings → Models → "Find available models" on a real account: models already added show their context with "the account's model list" and today's date; a provider that reports nothing shows "Not known", not "No".
+7. Capabilities: set "Image input" to "No, set by me", check the picker details say "set by you", then choose the first option and check the reported value returns.
+8. Hover or arrow through the picker: the details line follows; with a screen reader (Narrator), a row reads its facts and sources.
+9. Light and dark themes, a narrow window and 150% scaling: picker and Models page stay readable.
+10. Upgrade check: start this build on a copy of settings from the previous build; a saved context shows "saved earlier, source not recorded".
+11. Restore through the real file picker (Settings → Data → Restore), as noted above.
+
+**Known limits:** streaming is never reported by a provider list and so stays unknown unless set by hand; facts are not used to block or warn yet; no live provider was called by any test.

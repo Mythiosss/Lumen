@@ -88,7 +88,7 @@ Phase 2 replaced the native OS dialogs with Lumen's own confirmation dialog. The
 | The chat page cannot answer, read or forge a confirmation | `confirm_request` and `confirm_answer` reject every caller whose window label is not `confirm`. Tauri gives each command the real calling window, so the page cannot fake it. | Unit test `only_the_confirm_window_may_answer`. e2e: the chat page calling `confirm_answer` with the real id is refused. |
 | The chat page cannot open a look-alike window | The page's capability (`core:default` plus window controls) does not allow creating windows or webviews. | e2e: `new WebviewWindow(...)` from the chat page fails with a permission error. |
 | The text shown comes from Rust | Titles, messages and labels are built in Rust from stored data (for example, the chat title is looked up by id). The page passes only ids. | Code review |
-| Cancel is the default | Cancel is focused when the dialog opens. Enter on it cancels, Escape cancels, Tab moves to the action. | e2e with OS-level key presses (SendKeys) on every flow except quit-during-a-reply |
+| Cancel is the default | Cancel is focused when the dialog opens. Enter on it cancels, Escape cancels, Tab moves to the action. | e2e with real key presses sent to the confirmation page only (DevTools input), on every flow including quit-during-a-reply |
 | No double or replayed answers | Each request has a one-time id. A second "yes" while the action runs is refused, and an old id is refused later. Only one confirmation can be open at a time. | Unit tests `yes_runs_once_and_reports_the_result`, `no_and_stale_answers_never_run_the_action`. e2e: two simultaneous answers and a replayed id are refused. |
 | Cancelling changes nothing | The action runs only after an explicit yes. Cancel, Escape and closing the window (including Alt+F4) are all a no. | e2e: data checked after each Escape and Enter |
 | The app cannot be used behind the dialog | The asking window is disabled until the confirmation closes. | e2e: `isEnabled()` is false while it is open and true afterwards |
@@ -102,3 +102,30 @@ Phase 2 replaced the native OS dialogs with Lumen's own confirmation dialog. The
 - The system file pickers for import, restore and export stay native. They are not confirmations, and the picker is the normal OS control for choosing a file.
 
 **In-page confirmations kept.** Settings-only actions (resetting a section, deleting a role) use the same dialog component, but inside the page, because the page can change those settings directly anyway. Anything that deletes chats, keys or files is confirmed by Rust in the confirmation window.
+
+## Stage B1 review (2026-12-05)
+
+A separate AI review pass (a second agent with no part in writing the code, not a human audit) looked at the account, credential and confirmation code paths. Findings and what was done:
+
+| # | Finding | Severity | Done |
+|---|---|---|---|
+| 1 | `{model}` in an endpoint's host, with an empty base URL, let a model name send a saved key to another server. `destination()` replaced `{model}` with "m", but requests used the real model id. | High | Fixed. Every request URL must have the same origin as the bound base or endpoint, or it is not sent (`net.rs` `chat_url`). `validate()` rejects `{model}` outside the path. Unit tests cover both. |
+| 2 | Redirects to another host carried `x-api-key`, `x-goog-api-key` and custom key headers (reqwest strips only `Authorization`). | Medium | Fixed. Redirects are followed only within the same origin. |
+| 3 | Turning TLS verification off kept the saved key usable. | Medium | Fixed. `verify_tls: false` is part of the bound destination, so the key has to be entered again. |
+| 4 | Restored backups were not validated, and duplicate ids could share one key entry. | Medium | Fixed. Restore validates each account and rejects empty or duplicate ids (unit test). |
+| 5 | Restore left the keys of replaced accounts behind, unlisted. | Medium | Fixed. Keys of accounts the backup doesn't contain are deleted after a successful restore. Unlisted keys from before this fix are not swept. |
+| 6 | A chat's account was enforced only by the page. | Low | Fixed. `chat_send` refuses a provider id that differs from the chat's stored account. The page no longer falls back to another account when a chat has no model. |
+| 7 | Deleting an account removed it before its key; a failed key delete left an orphaned key. | Low | Fixed. The key goes first. A failed settings write after a new key is saved can still leave an unused key (documented). |
+| 8 | Duplicate copied the key to the new account. | Info | Fixed. Duplicate copies settings only; the new account needs its own key. |
+| — | The main page may be able to close the confirmation window (Tauri `allow-close` with a target label). | Suspected | Not verified. Closing counts as "No", so it can block a confirmation but never fake a "Yes". |
+
+Also found while testing: the model picker sits inside the composer form, and its rows were submit buttons, so **choosing a model sent the typed draft**. Fixed (`type="button"`), with an e2e regression check.
+
+## Stage D: model facts (2026-12-05)
+
+| Item | Handling | Test |
+|---|---|---|
+| Provider model lists are untrusted input | Only documented fields are read; wrong types, nulls, zero, negative and > 100M-token values become unknown; ids repeated in one list are listed once | `adapters::openai::tests::decodes_full_response_and_models`, `anthropic`, `net::tests::model_discovery_and_connection_test` |
+| Facts never carry secrets or change where requests go | Facts hold booleans, a token count, a source and a date; the request URL still comes only from the account's address (`a_model_name_cannot_change_the_server`) | `config::tests::model_facts_migrate_validate_and_stay_per_account` (validation) |
+| Facts of one account cannot reach another | Stored on each account's own models; the picker reads them per account | `picker.test.ts`, e2e "Stage D" |
+| Discovery uses only the account's own key and address | Unchanged credential path | e2e "Stage D" (two Mistral accounts, different lists) |
