@@ -47,7 +47,7 @@ choose **Test connection** and **Save**. The README's [Getting started](../READM
 ## Update
 
 Lumen does not update itself. Download the newer installer of the same type and run it over the installed version.
-Settings, chats and keys are kept.
+Settings, chats and keys live outside the install folder, so an update should leave them in place. Updating from one version to another has not been tested yet, because 0.1.0 is the first release.
 
 ## Uninstall
 

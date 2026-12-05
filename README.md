@@ -249,6 +249,6 @@ node e2e/dialog.mjs <path-to-debug-lumen.exe>
 
 This repository does not currently include a `LICENSE` file and is **not** distributed under an explicit open-source license. Contact the repository owner before reusing or redistributing the source code.
 
-Third-party assets and dependencies include Geist and Geist Mono fonts by Vercel (SIL Open Font License, `ui/public/fonts/OFL-Geist.txt`), `marked` (MIT) and `DOMPurify` (Apache-2.0) in `ui/public/vendor/`, Lucide icons (ISC, `ui/public/icons/LICENSE-Lucide.txt`), and Tauri / Svelte (MIT).
+Third-party assets and dependencies include Geist and Geist Mono fonts by Vercel (SIL Open Font License, `ui/public/fonts/OFL-Geist.txt`), `marked` (MIT) and `DOMPurify` (Apache-2.0) in `ui/public/vendor/`, Lucide icons (ISC, `ui/public/icons/LICENSE-Lucide.txt`), Tauri (MIT or Apache-2.0) and Svelte (MIT).
 
 Lumen is an independent project and is not affiliated with OpenAI, Anthropic, Google, Mistral AI, xAI, or any other model provider.
