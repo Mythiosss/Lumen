@@ -1,6 +1,6 @@
 // Confirmation window test: the debug build WITHOUT the e2e confirm bypass. Every destructive action opens
-// Lumen's isolated confirmation window, which is answered with OS-level key presses (PowerShell SendKeys),
-// as a person at the keyboard would. Also checks that the chat page cannot answer or forge a confirmation.
+// Lumen's isolated confirmation window, answered with real key presses delivered to that window's page only
+// (see keys below). Also checks that the chat page cannot answer or forge a confirmation.
 // Windows only. Same build and data rules as run.mjs: refuses to run over existing Lumen data, cleans up.
 // Usage: node e2e/dialog.mjs <debug lumen.exe> [screenshot folder]
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ assert(!fs.existsSync(path.join(dir, 'settings.json')), `refusing to run: ${dir}
 // Lumen's entries in Windows Credential Manager; entries that exist before the run are never touched.
 const lumenCreds = () => spawnSync('cmdkey', ['/list'], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.match(/target=(provider:\S+\.app\.lumen\.desktop)/)?.[1]).filter(Boolean);
 const credsBefore = new Set(lumenCreds());
-const { server, base } = await startMock();
+const { server, base, release } = await startMock();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 8000) => { for (let t = 0; t < ms / 100; t++) { if (await fn()) return; await wait(100); } throw new Error('timed out waiting'); };
 
@@ -26,20 +26,28 @@ const targets = async () => { try { return await (await fetch('http://127.0.0.1:
 async function attach(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   let id = 0; const pending = new Map();
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); };
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); pending.delete(d.id); };
+  ws.onclose = ws.onerror = () => { for (const res of pending.values()) res({ closed: true }); pending.clear(); };
   await new Promise((r) => (ws.onopen = r));
-  const cdp = (method, params = {}) => new Promise((res) => { pending.set(++id, res); ws.send(JSON.stringify({ id, method, params })); });
+  const cdp = (method, params = {}) => new Promise((res) => {
+    if (ws.readyState !== WebSocket.OPEN) return res({ closed: true });
+    pending.set(++id, res);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
   const js = async (expr) => {
     const r = await cdp('Runtime.evaluate', { expression: `(async () => (${expr}))()`, awaitPromise: true, returnByValue: true });
+    if (r.closed) throw new Error('target closed');
     if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails.exception?.value ?? r.result.exceptionDetails.text));
     return r.result.result.value;
   };
   return { cdp, js, close: () => ws.close() };
 }
 
-const env = { ...process.env };
+const restoreFile = path.join(os.tmpdir(), `lumen-restore-${process.pid}.json`);
+const env = { ...process.env, LUMEN_E2E_PICK: restoreFile }; // debug builds: the open-file picker returns this file
 delete env.LUMEN_E2E_CONFIRM;
 const app = spawn(exe, [], { env, stdio: 'ignore' });
+const exited = new Promise((r) => app.on('exit', (code) => r(code)));
 let mainTarget;
 await until(async () => (mainTarget = (await targets()).find((p) => p.type === 'page' && !p.url.includes('confirm.html'))), 60000);
 const main = await attach(mainTarget);
@@ -60,14 +68,33 @@ async function start(cmd, args = {}) {
 const result = () => main.js(`window.__answer`);
 const gone = () => until(async () => !(await targets()).some((p) => p.url.includes('confirm.html')));
 
-// Brings the confirmation window (found by its title) to the front and types keys at the OS level.
-function keys(title, k) {
-  const ps = `$w = New-Object -ComObject WScript.Shell; for ($i = 0; $i -lt 40; $i++) { if ($w.AppActivate('${title}')) { Start-Sleep -Milliseconds 250; $w.SendKeys('${k}'); exit 0 }; Start-Sleep -Milliseconds 250 }; exit 1`;
-  assert.strictEqual(spawnSync('powershell', ['-NoProfile', '-Command', ps]).status, 0, `could not reach the "${title}" window`);
+// Key presses go to the confirmation page only, through its DevTools connection (Input.dispatchKeyEvent,
+// the browser's real input pipeline: trusted events, default actions such as Tab focus moves and Enter on
+// a button). Nothing is typed at the OS level, so another app in front can never receive them.
+// Before any key, the page must be the confirmation window showing the expected title.
+const VK = { Enter: 13, Escape: 27, Tab: 9 };
+const TOKENS = { '{TAB}': 'Tab', '{ENTER}': 'Enter', '{ESC}': 'Escape' };
+async function keys(title, k, c) {
+  assert(c, 'keys need the confirmation page');
+  await c.cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await c.js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const shown = await c.js(`({ url: location.pathname, open: !!document.querySelector('dialog.lumen-confirm')?.open, title: document.getElementById('lc-title')?.textContent })`);
+  assert(shown.url.endsWith('confirm.html') && shown.open && shown.title === title, `not the expected dialog: ${JSON.stringify(shown)} (wanted "${title}")`);
+  const seq = k.match(/\{[A-Z]+\}/g);
+  assert(seq && seq.join('') === k && seq.every((t) => TOKENS[t]), `unsupported keys: ${k}`);
+  for (const t of seq) {
+    const key = TOKENS[t];
+    const base = { key, code: key, windowsVirtualKeyCode: VK[key] };
+    if (process.env.DIALOG_DEBUG) console.log('    key', key, 'on', await c.js('document.activeElement?.outerHTML.slice(0, 80)').catch(() => '(page gone)'));
+    await c.cdp('Input.dispatchKeyEvent', key === 'Enter' ? { type: 'keyDown', text: '\r', ...base } : { type: 'rawKeyDown', ...base });
+    await c.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    await wait(80);
+  }
 }
+
 async function answer(cmd, args, title, k) {
   const c = await start(cmd, args);
-  keys(title, k);
+  await keys(title, k, c);
   await gone();
   c.close();
   return result();
@@ -86,7 +113,6 @@ const lum = `((c) => { const [r, g, b] = c.match(/\\d+/g).slice(0, 3).map(Number
 const results = [];
 const step = async (name, fn) => { await fn(); results.push(name); console.log('  ok', name); };
 let failed = false;
-const restoreFile = path.join(os.tmpdir(), `lumen-restore-${process.pid}.json`);
 try {
   const preset = await invoke('preset_get', { id: 'openai' });
   const saved = await invoke('provider_save', { provider: { ...preset, baseUrl: `${base}/oa/v1`, defaultModel: 'gpt-test', models: [{ id: 'gpt-test' }] }, secret: { key: 'sk-oa-111' } });
@@ -112,7 +138,7 @@ try {
     assert.strictEqual(await c.js(`document.querySelector('dialog').getAttribute('role')`), 'alertdialog');
     assert.deepStrictEqual(await c.js(`[...document.querySelectorAll('dialog button')].map((b) => b.textContent.trim())`), ['Cancel', 'Clear history']);
     await capture('confirm-light.png');
-    keys('Clear chat history', '{ESC}');
+    await keys('Clear chat history', '{ESC}', c);
     await gone();
     c.close();
     assert.deepStrictEqual(await result(), { r: false });
@@ -125,7 +151,7 @@ try {
     assert.strictEqual(await c.js(`document.documentElement.dataset.theme`), 'dark');
     assert(await c.js(`${lum}(getComputedStyle(document.querySelector('dialog')).backgroundColor) < 0.1`), 'dark dialog');
     await capture('confirm-dark.png');
-    keys('Clear chat history', '{ENTER}');
+    await keys('Clear chat history', '{ENTER}', c);
     await gone();
     c.close();
     assert.deepStrictEqual(await result(), { r: false }, 'Enter');
@@ -138,7 +164,7 @@ try {
     const fits = await s.js(`(() => { const r = document.querySelector('dialog').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`);
     assert.strictEqual(fits, true, 'fits a 480x360 window');
     await s.cdp('Emulation.clearDeviceMetricsOverride');
-    keys('Clear chat history', '{TAB}{ENTER}');
+    await keys('Clear chat history', '{TAB}{ENTER}', s);
     await gone();
     s.close();
     assert.deepStrictEqual(await result(), { r: true });
@@ -153,13 +179,13 @@ try {
     try {
       const c = await start('data_clear_history');
       await c.js(`(window.__busy = false, new MutationObserver(() => { if (document.querySelector('dialog')?.getAttribute('aria-busy') === 'true') window.__busy = true; }).observe(document.body, { subtree: true, attributes: true, childList: true }), 1)`);
-      keys('Clear chat history', '{TAB}{ENTER}');
+      await keys('Clear chat history', '{TAB}{ENTER}', c);
       await until(() => c.js(`!!document.querySelector('dialog [role=alert]')`));
       assert.strictEqual(await c.js(`window.__busy`), true, 'showed the working state');
       assert.match(await c.js(`document.querySelector('dialog [role=alert]').textContent`), /\S/);
       assert.strictEqual(await c.js(`document.activeElement.textContent.trim()`), 'Close');
       assert.strictEqual(await chats(), 1, 'the chat is still there');
-      keys('Clear chat history', '{ENTER}');
+      await keys('Clear chat history', '{ENTER}', c);
       await gone();
       c.close();
       assert.ok((await result()).e, 'the command reports the error');
@@ -184,7 +210,7 @@ try {
     await until(async () => (await chats()) === 1);
     const n = await start('chat_delete', { id: 'd-next' });
     assert.match(await n.js(`window.__TAURI__.core.invoke('confirm_answer', { id: ${JSON.stringify(id)}, accept: true }).then(() => 'replayed', String)`), /no longer open/);
-    keys('Delete chat', '{ESC}');
+    await keys('Delete chat', '{ESC}', n);
     await gone();
     n.close();
     assert.deepStrictEqual(await result(), { r: false });
@@ -207,9 +233,7 @@ try {
     ];
     fs.writeFileSync(restoreFile, JSON.stringify({ lumen: 'backup', version: 1, created: Date.now(), settings, conversations }));
     for (const [k, expect] of [['{ESC}', 0], ['{TAB}{ENTER}', 2]]) {
-      await main.js(`(window.__answer = window.__TAURI__.core.invoke('data_restore').then((r) => ({ r }), (e) => ({ e: String(e) })), 1)`);
-      await wait(2500);
-      keys('Choose a Lumen backup', `%n${restoreFile.replace(/[+^%~(){}[\]]/g, '{$&}')}{ENTER}`); // the system file picker (kept native)
+      await main.js(`(window.__answer = window.__TAURI__.core.invoke('data_restore').then((r) => ({ r }), (e) => ({ e: String(e) })), 1)`); // the native picker itself is a manual check
       let t;
       await until(async () => (t = (await targets()).find((p) => p.url.includes('confirm.html')))).catch(async (e) => {
         throw new Error(`no confirmation after choosing the backup; restore returned ${JSON.stringify(await main.js('Promise.race([window.__answer, new Promise((r) => setTimeout(() => r("still waiting"), 500))])'))}`);
@@ -217,7 +241,7 @@ try {
       const c = await attach(t);
       await until(() => c.js(`!!document.querySelector('dialog.wide')?.open`));
       if (expect) await capture('confirm-restore-wide.png');
-      keys('Restore backup', k);
+      await keys('Restore backup', k, c);
       await gone();
       c.close();
       await result();
@@ -247,9 +271,9 @@ try {
 
   await step('delete a provider: Escape keeps it, Tab then Enter deletes it', async () => {
     const count = async () => (await boot()).settings.providers.length;
-    await answer('provider_delete', { id: pid }, 'Delete provider', '{ESC}');
+    await answer('provider_delete', { id: pid }, 'Delete account', '{ESC}');
     assert.strictEqual(await count(), 1);
-    await answer('provider_delete', { id: pid }, 'Delete provider', '{TAB}{ENTER}');
+    await answer('provider_delete', { id: pid }, 'Delete account', '{TAB}{ENTER}');
     assert.strictEqual(await count(), 0);
   });
 
@@ -259,6 +283,48 @@ try {
     assert.deepStrictEqual(await answer('data_delete_all', {}, 'Delete all Lumen data', '{TAB}{ENTER}'), { r: true });
     assert(!fs.existsSync(path.join(dir, 'settings.json')), 'settings file deleted');
     assert.strictEqual(await chats(), 0);
+  });
+
+  await step('quit during a reply: Enter and Escape keep the app and the reply; Tab then Enter quits cleanly', async () => {
+    const preset2 = await invoke('preset_get', { id: 'openai' });
+    const p2 = (await invoke('provider_save', { provider: { ...preset2, baseUrl: `${base}/oa/v1`, defaultModel: 'gpt-test', models: [{ id: 'gpt-test' }] }, secret: { key: 'sk-oa-111' } })).provider;
+    const reply = async (convId) => {
+      await main.js(`(window.__reply = window.__TAURI__.core.invoke('chat_send', { convId: ${JSON.stringify(convId)}, text: 'hold please', retry: false, provider: ${JSON.stringify(p2.id)}, model: 'gpt-test' }), 1)`);
+      await wait(800); // the mock has sent its first delta and holds the rest
+    };
+    // The window's own close button (Rust sees CloseRequested and asks, because a reply is running).
+    const closeWindow = async () => {
+      await main.js(`(document.getElementById('win-close').click(), 1)`);
+      let t;
+      await until(async () => (t = (await targets()).find((p) => p.url.includes('confirm.html'))));
+      const c = await attach(t);
+      await until(() => c.js(`!!document.querySelector('dialog.lumen-confirm')?.open`));
+      return c;
+    };
+    const alive = () => Promise.race([exited.then(() => false), wait(1500).then(() => true)]);
+    await reply('q1');
+    for (const k of ['{ENTER}', '{ESC}']) {
+      const c = await closeWindow();
+      assert.strictEqual(await c.js(`document.querySelector('#lc-title').textContent`), 'Quit Lumen');
+      assert.strictEqual(await c.js(`document.activeElement.textContent.trim()`), 'Cancel');
+      if (k === '{ENTER}') await capture('confirm-quit.png');
+      await keys('Quit Lumen', k, c);
+      await gone();
+      c.close();
+      assert.strictEqual(await alive(), true, `${k} kept Lumen open`);
+      assert.strictEqual(await main.js(`window.__TAURI__.window.getCurrentWindow().isEnabled()`), true);
+    }
+    release(); // the reply that was running the whole time finishes and is saved
+    const done = await main.js(`window.__reply`);
+    assert.match(JSON.stringify(done.conv.messages.at(-1)), /Still writing, done\./, 'the reply was not discarded');
+    await reply('q2');
+    // Remove the test key now that the reply is running (the app is about to quit); provider_save clears it without asking.
+    await invoke('provider_save', { provider: p2, secret: { clearKey: true } });
+    const last = await closeWindow();
+    await keys('Quit Lumen', '{TAB}{ENTER}', last);
+    const code = await Promise.race([exited, wait(10000).then(() => 'still running')]);
+    assert.strictEqual(code, 0, 'Lumen exited with code 0');
+    release();
   });
 } catch (e) {
   failed = true;

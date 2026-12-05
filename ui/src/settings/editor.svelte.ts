@@ -41,6 +41,18 @@ export function edit(p: Provider) {
   editor.view = 'edit';
 }
 
+/** A new account for the same service: the connection settings are copied, the key and label are not. */
+export function addAccount(of: Provider) {
+  wipe();
+  const p = structuredClone($state.snapshot(of)) as Provider;
+  p.id = '';
+  p.label = '';
+  p.enabled = true;
+  editor.draft = p;
+  editor.isNew = true;
+  editor.view = 'edit';
+}
+
 export async function fromPreset(id: string) {
   wipe();
   editor.loading = true;
@@ -60,7 +72,7 @@ export function prepared(): Provider {
   const p = $state.snapshot(editor.draft!) as Provider;
   const model = p.defaultModel.trim();
   p.defaultModel = model;
-  if (model && !p.models.some((m) => m.id === model)) p.models = [...p.models, { id: model, alias: '', caps: { text: true, vision: false, imageInput: false, tools: false, structured: false, reasoning: false, audioInput: false, audioOutput: false, fileInput: false }, params: {} }];
+  if (model && !p.models.some((m) => m.id === model)) p.models = [...p.models, { id: model, alias: '', facts: {}, own: {}, params: {} }];
   p.headers = p.headers.map((h) => h.trim()).filter(Boolean);
   p.query = p.query.filter((q) => q.name.trim());
   return p;

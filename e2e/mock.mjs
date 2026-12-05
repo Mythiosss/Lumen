@@ -5,6 +5,9 @@ import { pathToFileURL } from 'node:url';
 
 export async function startMock(port = 0) {
   const calls = [];
+  // "hold please" replies send one delta, then wait for release(): a reply that is reliably still running.
+  const held = [];
+  const release = () => held.splice(0).forEach((finish) => finish());
   const sse = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); return (d, ev) => res.write((ev ? `event: ${ev}\n` : '') + `data: ${typeof d === 'string' ? d : JSON.stringify(d)}\n\n`); };
   const drip = (parts, each, done) => { let i = 0; const t = setInterval(() => (i < parts.length ? each(parts[i++]) : (clearInterval(t), done())), 60); };
   const server = http.createServer((req, res) => {
@@ -18,10 +21,16 @@ export async function startMock(port = 0) {
       const last = (call.body?.messages || call.body?.contents || []).at(-1);
       const asked = JSON.stringify(last || '');
       const text = asked.includes('image please') ? ['Here: ', '![pic](https://tracker.example/p.png?leak=1)'] : ['Reply ', String(calls.length), ' with `code`'];
-      if (url.pathname.startsWith('/oa/')) {
-        if (req.headers.authorization !== 'Bearer sk-oa-111') return deny();
+      if (url.pathname === '/release') { release(); res.writeHead(200); return res.end('released'); }
+      // /oa2/ and /gm2/ are a second account of the same service, with its own key.
+      if (/^\/oa2?\//.test(url.pathname)) {
+        if (req.headers.authorization !== (url.pathname.startsWith('/oa2/') ? 'Bearer sk-oa-999' : 'Bearer sk-oa-111')) return deny();
         if (url.pathname.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"gpt-test"},{"id":"gpt-extra"}]}'); }
         const send = sse(res);
+        if (asked.includes('hold please')) {
+          send({ choices: [{ index: 0, delta: { content: 'Still writing' } }] });
+          return held.push(() => { send({ choices: [{ index: 0, delta: { content: ', done.' } }] }); send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }); send('[DONE]'); res.end(); });
+        }
         return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 4 } }); send('[DONE]'); res.end(); });
       }
       // A self-hosted server with its own chat path, auth header, extra header and query parameter.
@@ -42,8 +51,27 @@ export async function startMock(port = 0) {
           res.end();
         });
       }
-      if (url.pathname.startsWith('/gm/')) {
-        if (req.headers['x-goog-api-key'] !== 'gm-333') return deny();
+      // Stage C presets, two Mistral accounts and one xAI account, each with its own Bearer key.
+      const bearer = { '/ms/': 'ms-111', '/ms2/': 'ms-222', '/xa/': 'xa-111' }[url.pathname.match(/^\/[a-z0-9]+\//)?.[0]];
+      if (bearer) {
+        if (req.headers.authorization !== `Bearer ${bearer}`) return deny();
+        // The two Mistral accounts list the same id with different facts, and Work lists one more model.
+        if (url.pathname.endsWith('/models')) {
+          const data = url.pathname.startsWith('/ms2/')
+            ? [{ id: 'mistral-test', max_context_length: 32768, capabilities: { vision: true } }, { id: 'mistral-extra', max_context_length: -1 }, { id: 'mistral-test' }]
+            : [{ id: 'mistral-test', max_context_length: 131072, capabilities: { function_calling: true, vision: false } }];
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ data }));
+        }
+        const send = sse(res);
+        if (url.pathname.endsWith('/responses')) {
+          send({ type: 'response.created', response: { model: call.body.model } });
+          return drip(text, (t) => send({ type: 'response.output_text.delta', delta: t }), () => { send({ type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 3, output_tokens: 4 } } }); res.end(); });
+        }
+        return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }); send('[DONE]'); res.end(); });
+      }
+      if (/^\/gm2?\//.test(url.pathname)) {
+        if (req.headers['x-goog-api-key'] !== (url.pathname.startsWith('/gm2/') ? 'gm-999' : 'gm-333')) return deny();
         const send = sse(res);
         return drip(text, (t) => send({ candidates: [{ content: { role: 'model', parts: [{ text: t }] } }] }), () => { send({ candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 4 } }); res.end(); });
       }
@@ -52,7 +80,7 @@ export async function startMock(port = 0) {
   }).listen(port, '127.0.0.1');
   await new Promise((r) => server.on('listening', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { server, base, calls };
+  return { server, base, calls, release };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -61,6 +89,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   console.log(`Anthropic          base URL ${base}/an           key sk-an-222  model claude-test`);
   console.log(`Google Gemini      base URL ${base}/gm/v1beta    key gm-333     model gem-test`);
   console.log(`Custom server      endpoint ${base}/cu/chat?tenant=t1  header x-custom-key: cu-444, X-Org: org-555`);
+  console.log(`A message containing "hold please" (OpenAI route) keeps its reply running until ${base}/release is opened.`);
   let seen = 0;
   setInterval(() => {
     for (; seen < calls.length; seen++) {

@@ -159,6 +159,16 @@ impl Store {
                     Settings::default()
                 })
             };
+            if (1..SCHEMA_VERSION).contains(&version) {
+                // Kept so this Lumen's upgrade can be undone by going back to the older version.
+                let _ = fs::copy(
+                    store.settings_path(),
+                    dir.join(format!("settings.backup-v{version}.json")),
+                );
+                if recover_accounts(dir, &mut store.settings.providers) {
+                    notices.push("An older Lumen saved these settings without account names. They were restored from the copy kept at the time.".into());
+                }
+            }
             let file: ConvFile = read_or_recover(&store.convs_path(), &mut notices);
             store.convs = file.conversations;
         }
@@ -318,6 +328,33 @@ pub fn import(v: &Value, existing: &[Conversation]) -> Result<Vec<Conversation>,
     Ok(convs)
 }
 
+/// An older Lumen (schema 1) drops `service` and `label` when it saves, but it first copies the newer file to
+/// settings.backup-v{n}.json. Takes them back from the newest such copy, by account id, where they are empty.
+fn recover_accounts(dir: &Path, providers: &mut [crate::config::Provider]) -> bool {
+    let Some(copy) = (2..=SCHEMA_VERSION.max(2) + 8)
+        .rev()
+        .find_map(|n| fs::read(dir.join(format!("settings.backup-v{n}.json"))).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return false;
+    };
+    let mut any = false;
+    for p in providers.iter_mut().filter(|p| p.label.is_empty()) {
+        let Some(old) = copy["providers"]
+            .as_array()
+            .and_then(|ps| ps.iter().find(|o| o["id"] == p.id.as_str()))
+        else {
+            continue;
+        };
+        if let (Some(service), Some(label)) = (old["service"].as_str(), old["label"].as_str()) {
+            p.service = service.into();
+            p.label = label.chars().take(60).collect();
+            any = true;
+        }
+    }
+    any
+}
+
 pub fn backup(settings: &Settings, convs: &[Conversation]) -> Value {
     json!({"lumen": "backup", "version": SCHEMA_VERSION, "created": now_ms(), "settings": settings, "conversations": convs})
 }
@@ -328,6 +365,17 @@ pub fn restore(v: &Value) -> Result<(Settings, Vec<Conversation>), String> {
     }
     let mut s: Settings = serde_json::from_value(v["settings"].clone())
         .map_err(|e| format!("The backup's settings could not be read ({e})."))?;
+    // Accounts are checked as if saved in the editor, and ids must be unique: an id names a key entry.
+    let mut ids = std::collections::HashSet::new();
+    for p in &mut s.providers {
+        if p.id.is_empty() || !ids.insert(p.id.clone()) {
+            return Err(
+                "The backup has two accounts with the same id, so it was not restored.".into(),
+            );
+        }
+        p.validate()
+            .map_err(|e| format!("The backup's “{}” account can't be used: {e}", p.name))?;
+    }
     s.normalize();
     let convs = serde_json::from_value(v["conversations"].clone())
         .map_err(|e| format!("The backup's chats could not be read ({e})."))?;
@@ -480,5 +528,48 @@ mod tests {
         assert_eq!(rc.len(), 1);
         assert!(restore(&exported).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restore_rejects_shared_ids_and_unusable_accounts() {
+        let acct = |id: &str, endpoint: &str| json!({"id": id, "name": "OpenAI", "protocol": "openai", "baseUrl": "https://api.openai.com/v1", "endpoint": endpoint});
+        let file = |ps: Vec<Value>| json!({"lumen": "backup", "settings": {"providers": ps}, "conversations": []});
+        assert!(restore(&file(vec![acct("a", ""), acct("b", "")])).is_ok());
+        assert!(restore(&file(vec![acct("a", ""), acct("a", "")]))
+            .unwrap_err()
+            .contains("same id"));
+        assert!(restore(&file(vec![acct("", "")])).is_err());
+        assert!(restore(&file(vec![acct("a", "https://x.co{model}/c")])).is_err());
+    }
+
+    #[test]
+    fn account_names_come_back_after_an_older_lumen_saved_the_file() {
+        let dir = std::env::temp_dir().join(format!("lumen-downgrade-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let acct = |id: &str| json!({"id": id, "name": "OpenAI", "protocol": "openai", "baseUrl": "https://api.openai.com/v1"});
+        let mut v2 = json!({"version": 2, "providers": [acct("a"), acct("b"), acct("c")]});
+        v2["providers"][0]["service"] = "openai".into();
+        v2["providers"][0]["label"] = "Personal".into();
+        v2["providers"][1]["service"] = "openai".into();
+        v2["providers"][1]["label"] = "Work".into();
+        fs::write(dir.join("settings.backup-v2.json"), v2.to_string()).unwrap();
+        // What schema 1 Lumen writes: same ids, no service or label; "c" was added in the old version.
+        let v1 = json!({"version": 1, "providers": [acct("a"), acct("b"), acct("c")]});
+        fs::write(dir.join("settings.json"), v1.to_string()).unwrap();
+        let creds = crate::secrets::MemoryStore::default();
+        let s = Store::load(&dir, &creds);
+        let got: Vec<_> = s
+            .settings
+            .providers
+            .iter()
+            .map(|p| (p.id.as_str(), p.label.as_str()))
+            .collect();
+        assert_eq!(got, [("a", "Personal"), ("b", "Work"), ("c", "Account 3")]);
+        assert!(s.notices.iter().any(|n| n.contains("restored")));
+        assert!(
+            dir.join("settings.backup-v1.json").exists(),
+            "the schema 1 file is kept before upgrading"
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

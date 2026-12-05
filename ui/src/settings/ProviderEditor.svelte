@@ -19,11 +19,18 @@
   const defaultAuth = $derived(proto ? `${proto.defaultAuth.header}${proto.defaultAuth.prefix ? `: ${proto.defaultAuth.prefix} <key>` : ''}` : '');
 </script>
 
-<div class="s-actions"><button type="button" class="s-link" onclick={showList}>← All providers</button></div>
+<div class="s-actions"><button type="button" class="s-link" onclick={showList}>← All connections</button></div>
 
 <form onsubmit={(e) => { e.preventDefault(); saveDraft(); }} novalidate aria-label="{editor.isNew ? 'New' : 'Edit'} provider">
-  <label class="field">Name
-    <input bind:value={d.name} autocomplete="off" required />
+  {#if d.service === 'custom'}
+    <label class="field">Service name
+      <input bind:value={d.name} autocomplete="off" required />
+      <small class="s-help">Accounts with the same service name are listed together.</small>
+    </label>
+  {/if}
+  <label class="field">Account name
+    <input bind:value={d.label} autocomplete="off" maxlength="60" placeholder={editor.isNew ? 'Such as Work or Personal' : ''} />
+    <small class="s-help">Shown in the model menu so you can tell accounts apart. Leave empty for a default name.</small>
   </label>
   <label class="field">Base URL
     <input type="url" bind:value={d.baseUrl} placeholder={proto?.defaultBase || 'https://…'} autocomplete="off" spellcheck="false" class="mono" />

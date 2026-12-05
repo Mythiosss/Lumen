@@ -56,8 +56,6 @@ input[type="checkbox"]:not(.s-switch) { width: 16px !important; height: 16px; pa
 .s-btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
 .s-btn.primary:hover:not(:disabled) { background: var(--text); opacity: 0.88; }
 .s-btn.danger { color: var(--danger); }
-.s-btn.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
-:root[data-theme="dark"] .s-btn.danger-solid { color: #0a0a0a; }
 .s-link { color: var(--muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .s-link:hover { color: var(--text); }
 .s-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
@@ -107,6 +105,10 @@ table.s-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-si
 .s-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
 dialog.settings .s-table input { width: 100%; }
 .s-table .shrink { width: 1%; white-space: nowrap; }
+.s-table .s-help { white-space: normal; }
+.s-table tr.s-caps td { padding: 4px 0 12px; }
+.s-capgrid { display: grid; grid-template-columns: max-content minmax(0, 320px); gap: 6px 12px; align-items: center; }
+dialog.settings .s-capgrid label { margin: 0; font-weight: 400; color: var(--text); }
 .s-scroll { max-height: 260px; overflow: auto; }
 .s-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 14px 0 0; font-size: 13px; }
 .s-kv dt { color: var(--muted); }
@@ -127,3 +129,22 @@ dialog.settings label.pick { display: flex; align-items: center; gap: 8px; margi
 .s-load-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 /* Native dropdown lists take these colors in both themes instead of browser defaults. */
 dialog.settings select, dialog.settings option, dialog.settings optgroup { background-color: var(--card); color: var(--text); }
+
+/* About: app icon and wordmark. The wordmark is a mask so it takes the theme's text colour. */
+.about-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.about-brand img { display: block; flex-shrink: 0; border-radius: 12px; }
+:root[data-theme="dark"] .about-brand img { box-shadow: 0 0 0 1px var(--line); }
+.about-word { display: block; width: 100px; height: 24px; background: currentColor; -webkit-mask: url(/brand/logo-primary.svg) left center / contain no-repeat; mask: url(/brand/logo-primary.svg) left center / contain no-repeat; }
+
+/* Connections: services, with their accounts one level down. */
+.s-search { margin-top: 12px; }
+dialog.settings input.s-search { display: block; width: 100%; max-width: none; }
+.s-list .s-text { min-width: 0; flex: 1; }
+.s-list .s-text b, .s-list .s-text .s-help { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-chev { width: 14px; text-align: center; color: var(--muted); }
+.s-accounts { list-style: none; margin: 6px 0 0 16px; padding: 0 0 0 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.s-accounts button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 10px; border-radius: 8px; text-align: left; }
+.s-accounts button:hover { background: var(--hover); }
+.s-accounts .s-text b { font-weight: 500; }
+.s-list > li > .s-add-account { display: inline-block; width: auto; margin: 6px 0 0 28px; padding: 0; border: 0; border-radius: 0; font-size: 12.5px; }
+.s-list > li > .s-add-account:hover { background: none; }

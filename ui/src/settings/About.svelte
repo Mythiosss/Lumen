@@ -10,6 +10,10 @@
 
 {#if error}<div class="error s-gap" role="alert">{error}</div>{/if}
 <div class="s-group">
+  <div class="about-brand">
+    <img src="/brand/app-icon.svg" alt="" width="52" height="52">
+    <span class="about-word" role="img" aria-label="Lumen"></span>
+  </div>
   <p class="s-intro">Lumen is a desktop chat app for AI models that uses your own API keys.</p>
   {#if about}
     <dl class="s-kv">

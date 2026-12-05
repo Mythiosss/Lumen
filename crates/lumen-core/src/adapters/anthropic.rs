@@ -2,7 +2,7 @@
 
 use super::{map_stop, merge_extra, Adapter, Decoder, ModelInfo, Supports};
 use crate::chat::{ChatRequest, Part, Protocol, Reply, Role};
-use crate::config::Provider;
+use crate::config::{Fact, Facts, Provider, Tokens};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -137,9 +137,20 @@ impl Adapter for Anthropic {
             .flatten()
             .filter_map(|m| {
                 let id = m["id"].as_str()?.to_string();
+                // capabilities.<name>.supported per the Models API; tools and streaming are not reported.
+                let cap = |k: &str| {
+                    m["capabilities"][k]["supported"]
+                        .as_bool()
+                        .and_then(Fact::reported)
+                };
                 Some(ModelInfo {
                     name: m["display_name"].as_str().unwrap_or(&id).to_string(),
-                    context: m["max_input_tokens"].as_u64(),
+                    facts: Facts {
+                        context: Tokens::reported(&m["max_input_tokens"]),
+                        image_input: cap("image_input"),
+                        structured: cap("structured_outputs"),
+                        ..Default::default()
+                    },
                     id,
                 })
             })
@@ -244,6 +255,7 @@ impl Decoder for Dec {
 mod tests {
     use super::super::testutil::{convo, run, sampling};
     use super::*;
+    use crate::config::Source;
 
     fn provider() -> Provider {
         Provider {
@@ -354,14 +366,33 @@ mod tests {
         assert!(Anthropic
             .decode_full(&json!({"choices": []}), &mut Reply::default())
             .is_err());
-        let m = Anthropic.models(&json!({"data": [{"id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "max_input_tokens": 1000000}]}));
+        let m = Anthropic.models(&json!({"data": [
+            {"id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "max_input_tokens": 1000000,
+             "capabilities": {"image_input": {"supported": true}, "structured_outputs": {"supported": false}}},
+            {"id": "old", "max_input_tokens": 0, "capabilities": null},
+        ]}));
+        let f = &m[0].facts;
         assert_eq!(
-            m,
-            vec![ModelInfo {
-                id: "claude-opus-5-5".into(),
-                name: "Claude Opus 5.5".into(),
-                context: Some(1000000)
-            }]
+            (m[0].name.as_str(), f.context.as_ref().map(|t| t.value)),
+            ("Claude Opus 5.5", Some(1000000))
+        );
+        assert_eq!(
+            f.image_input.as_ref().map(|x| (x.value, x.source)),
+            Some((true, Source::Provider))
+        );
+        assert_eq!(
+            f.structured.as_ref().map(|x| x.value),
+            Some(false),
+            "a reported \"no\" is kept"
+        );
+        assert!(
+            f.tools.is_none() && f.streaming.is_none(),
+            "not in the Models API: unknown"
+        );
+        assert_eq!(
+            m[1].facts,
+            Facts::default(),
+            "0 and null capabilities are unknown"
         );
     }
 }

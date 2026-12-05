@@ -2,7 +2,7 @@
 //! edited, and any service with a supported protocol can be added from "Custom".
 
 use crate::chat::Protocol;
-use crate::config::{Auth, AuthKind, Caps, ModelCfg, Provider};
+use crate::config::{Auth, AuthKind, Fact, Facts, ModelCfg, Provider, Source, Tokens};
 
 struct Def {
     id: &'static str,
@@ -13,7 +13,7 @@ struct Def {
     auth: AuthKind,
 }
 
-const DEFS: [Def; 14] = [
+const DEFS: [Def; 17] = [
     Def {
         id: "openai",
         name: "OpenAI",
@@ -47,6 +47,30 @@ const DEFS: [Def; 14] = [
         auth: AuthKind::Default,
     },
     Def {
+        id: "mistral",
+        name: "Mistral AI",
+        description: "Mistral's chat API. Keys: console.mistral.ai.",
+        protocol: Protocol::Openai,
+        base: "https://api.mistral.ai/v1",
+        auth: AuthKind::Default,
+    },
+    Def {
+        id: "xai",
+        name: "xAI",
+        description: "Grok models via xAI's Responses API. Keys: console.x.ai.",
+        protocol: Protocol::Responses,
+        base: "https://api.x.ai/v1",
+        auth: AuthKind::Default,
+    },
+    Def {
+        id: "cerebras",
+        name: "Cerebras",
+        description: "Cerebras' OpenAI-compatible inference API. Keys: cloud.cerebras.ai.",
+        protocol: Protocol::Openai,
+        base: "https://api.cerebras.ai/v1",
+        auth: AuthKind::Default,
+    },
+    Def {
         id: "openrouter",
         name: "OpenRouter",
         description: "Many vendors' models behind one OpenAI-compatible key.",
@@ -75,13 +99,13 @@ const DEFS: [Def; 14] = [
         name: "Together AI",
         description: "Together's OpenAI-compatible API.",
         protocol: Protocol::Openai,
-        base: "https://api.together.xyz/v1",
+        base: "https://api.together.ai/v1",
         auth: AuthKind::Default,
     },
     Def {
         id: "fireworks",
         name: "Fireworks AI",
-        description: "Fireworks' OpenAI-compatible inference API.",
+        description: "Fireworks' OpenAI-compatible inference API. Enter model ids by hand (accounts/fireworks/models/...).",
         protocol: Protocol::Openai,
         base: "https://api.fireworks.ai/inference/v1",
         auth: AuthKind::Default,
@@ -129,19 +153,32 @@ const DEFS: [Def; 14] = [
     },
 ];
 
+/// The day bundled documentation facts were last checked against the providers' docs.
+const DOCS_CHECKED: &str = "2026-12-05";
+
 fn anthropic_models() -> Vec<ModelCfg> {
+    // Anthropic's models overview (read 2026-12-05): 1M-token context, and "all current models
+    // support ... image input ... and tool use". Structured output is not stated there for every
+    // model, so it stays unknown until the account's model list reports it.
+    let doc = |value| {
+        Some(Fact {
+            value,
+            source: Source::Docs,
+            checked: Some(DOCS_CHECKED.into()),
+        })
+    };
     let m = |id: &str, alias: &str| ModelCfg {
         id: id.into(),
         alias: alias.into(),
-        context: Some(1_000_000),
-        caps: Caps {
-            vision: true,
-            image_input: true,
-            tools: true,
-            structured: true,
-            reasoning: true,
-            file_input: true,
-            ..Caps::default()
+        facts: Facts {
+            context: Some(Tokens {
+                value: 1_000_000,
+                source: Source::Docs,
+                checked: Some(DOCS_CHECKED.into()),
+            }),
+            tools: doc(true),
+            image_input: doc(true),
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -162,6 +199,7 @@ pub fn preset(id: &str) -> Option<Provider> {
     };
     Some(Provider {
         id: String::new(),
+        service: service_id(d.id).into(),
         name: if d.id == "custom" {
             String::new()
         } else {
@@ -178,6 +216,27 @@ pub fn preset(id: &str) -> Option<Provider> {
         models,
         ..Default::default()
     })
+}
+
+/// The service a preset belongs to. Both OpenAI presets are one service with two protocols.
+pub fn service_id(preset: &str) -> &str {
+    match preset {
+        "openai-responses" => "openai",
+        p => p,
+    }
+}
+
+/// The service of a provider saved before schema 2: the preset with the same base URL, else "custom".
+pub fn service_for(p: &Provider) -> String {
+    let norm = |u: &str| u.trim().trim_end_matches('/').to_ascii_lowercase();
+    let base = norm(&p.base_url);
+    if base == "https://api.together.xyz/v1" {
+        return "together".into(); // the preset's address before Stage D
+    }
+    DEFS.iter()
+        .find(|d| d.id != "custom" && !base.is_empty() && norm(d.base) == base)
+        .map_or("custom", |d| service_id(d.id))
+        .into()
 }
 
 /// (preset id, display name, description) for the "Add provider" menu.
@@ -204,5 +263,42 @@ mod tests {
             "claude-opus-5-5"
         );
         assert!(preset("nope").is_none());
+        // Stage C presets: base URLs and protocols from the official docs (docs/integrations.md).
+        for (id, base, protocol) in [
+            ("mistral", "https://api.mistral.ai/v1", Protocol::Openai),
+            ("xai", "https://api.x.ai/v1", Protocol::Responses),
+            ("cerebras", "https://api.cerebras.ai/v1", Protocol::Openai),
+        ] {
+            let p = preset(id).unwrap();
+            assert_eq!(
+                (p.base_url.as_str(), p.protocol, p.service.as_str()),
+                (base, protocol, id)
+            );
+            assert!(
+                p.models.is_empty(),
+                "{id}: models come from the account's own list"
+            );
+        }
+        // Stage D: Together's documented address; accounts saved with the old one keep their service.
+        assert_eq!(
+            preset("together").unwrap().base_url,
+            "https://api.together.ai/v1"
+        );
+        let old = Provider {
+            base_url: "https://api.together.xyz/v1/".into(),
+            ..Default::default()
+        };
+        assert_eq!(service_for(&old), "together");
+        // Bundled Anthropic models carry only what the docs state, marked as docs.
+        let f = &preset("anthropic").unwrap().models[0].facts;
+        assert_eq!(
+            f.context.as_ref().map(|t| (t.value, t.source)),
+            Some((1_000_000, Source::Docs))
+        );
+        assert_eq!(
+            f.tools.as_ref().map(|x| (x.value, x.source)),
+            Some((true, Source::Docs))
+        );
+        assert!(f.structured.is_none() && f.streaming.is_none());
     }
 }

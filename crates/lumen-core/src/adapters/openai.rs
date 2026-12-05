@@ -3,7 +3,7 @@
 
 use super::{map_stop, merge_extra, Adapter, Decoder, ModelInfo, Supports};
 use crate::chat::{ChatRequest, Part, Protocol, Reply, Role};
-use crate::config::Provider;
+use crate::config::{Fact, Facts, Provider, Tokens};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -138,17 +138,44 @@ impl Adapter for OpenAi {
             .flatten()
             .filter_map(|m| {
                 let id = m["id"].as_str()?.to_string();
-                // OpenRouter reports context_length, Groq context_window; OpenAI reports neither.
-                let context = m["context_length"]
-                    .as_u64()
-                    .or(m["context_window"].as_u64());
                 Some(ModelInfo {
                     name: m["name"].as_str().unwrap_or(&id).to_string(),
-                    context,
+                    facts: listed_facts(m),
                     id,
                 })
             })
             .collect()
+    }
+}
+
+/// What OpenAI-format model lists report, by service (docs/integrations.md, "Model facts").
+/// OpenAI, Cerebras, Together and Fireworks report none of these, so they stay unknown.
+fn listed_facts(m: &Value) -> Facts {
+    // OpenRouter and xAI: context_length; Groq and DeepSeek: context_window; Mistral: max_context_length.
+    let context = ["context_length", "context_window", "max_context_length"]
+        .iter()
+        .find_map(|k| Tokens::reported(&m[*k]));
+    let has = |list: &Value, item: &str| list.as_array().map(|a| a.iter().any(|x| x == item));
+    // OpenRouter: architecture.input_modalities; DeepSeek: input_modalities.
+    let modalities = if m["architecture"]["input_modalities"].is_array() {
+        &m["architecture"]["input_modalities"]
+    } else {
+        &m["input_modalities"]
+    };
+    // OpenRouter lists the request parameters each model accepts.
+    let params = &m["supported_parameters"];
+    // Mistral reports capability flags.
+    let flag = |k: &str| m["capabilities"][k].as_bool();
+    Facts {
+        context,
+        tools: has(params, "tools")
+            .or(flag("function_calling"))
+            .and_then(Fact::reported),
+        image_input: has(modalities, "image")
+            .or(flag("vision"))
+            .and_then(Fact::reported),
+        structured: has(params, "structured_outputs").and_then(Fact::reported),
+        streaming: None,
     }
 }
 
@@ -319,17 +346,56 @@ mod tests {
         assert!(OpenAi
             .decode_full(&json!({"content": []}), &mut Reply::default())
             .is_err());
-        let m = OpenAi.models(
-            &json!({"data": [{"id": "a"}, {"id": "b", "name": "B", "context_length": 8192}]}),
+        let m = OpenAi.models(&json!({"data": [
+            {"id": "a"},
+            {"id": "b", "name": "B", "context_length": 8192},
+            {"id": "mistral-large-latest", "max_context_length": 131072, "capabilities": {"function_calling": true, "vision": false}},
+            {"id": "deepseek-flash", "context_window": 1048576, "input_modalities": ["text", "image"]},
+            {"id": "openai/gpt-x", "context_length": 400000, "architecture": {"input_modalities": ["text"]}, "supported_parameters": ["tools", "structured_outputs"]},
+            {"id": "bad", "context_length": -5, "capabilities": {"vision": "yes"}, "supported_parameters": "tools"},
+            {"id": "huge", "context_window": 1e300},
+            {"name": "no id"},
+        ]}));
+        let ctx = |i: usize| m[i].facts.context.as_ref().map(|t| t.value);
+        let yes = |f: &Option<Fact>| f.as_ref().map(|f| f.value);
+        assert_eq!(m.len(), 7, "an entry without an id is skipped");
+        assert_eq!(
+            (m[0].name.as_str(), &m[0].facts),
+            ("a", &Facts::default()),
+            "unknown stays unknown"
+        );
+        assert_eq!((m[1].name.as_str(), ctx(1)), ("B", Some(8192)));
+        assert_eq!(
+            (ctx(2), yes(&m[2].facts.tools), yes(&m[2].facts.image_input)),
+            (Some(131072), Some(true), Some(false))
         );
         assert_eq!(
-            m[1],
-            ModelInfo {
-                id: "b".into(),
-                name: "B".into(),
-                context: Some(8192)
-            }
+            (ctx(3), yes(&m[3].facts.image_input), yes(&m[3].facts.tools)),
+            (Some(1048576), Some(true), None)
         );
-        assert_eq!(m[0].name, "a");
+        let f = &m[4].facts;
+        assert_eq!(
+            (
+                ctx(4),
+                yes(&f.image_input),
+                yes(&f.tools),
+                yes(&f.structured)
+            ),
+            (Some(400000), Some(false), Some(true), Some(true))
+        );
+        assert_eq!(
+            m[5].facts,
+            Facts::default(),
+            "wrong types and negative values are unknown"
+        );
+        assert_eq!(m[6].facts.context, None, "absurd values are unknown");
+        assert!(
+            m.iter().all(|m| m.facts.streaming.is_none()),
+            "no list reports streaming"
+        );
+        assert_eq!(
+            m[2].facts.tools.as_ref().unwrap().source,
+            crate::config::Source::Provider
+        );
     }
 }

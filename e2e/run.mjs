@@ -16,7 +16,7 @@ assert(!fs.existsSync(path.join(dir, 'settings.json')), `refusing to run: ${dir}
 // Lumen's entries in Windows Credential Manager. Entries that exist before the run are never touched.
 const lumenCreds = () => spawnSync('cmdkey', ['/list'], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.match(/target=(provider:\S+\.app\.lumen\.desktop)/)?.[1]).filter(Boolean);
 const credsBefore = new Set(lumenCreds());
-const KEYS = ['sk-oa-111', 'sk-an-222', 'gm-333', 'cu-444', 'org-555'];
+const KEYS = ['sk-oa-111', 'sk-an-222', 'gm-333', 'cu-444', 'org-555', 'sk-oa-999', 'gm-999', 'sk-oa-bad', 'ms-111', 'ms-222', 'xa-111'];
 const settingsFile = () => fs.readFileSync(path.join(dir, 'settings.json'), 'utf8');
 
 const { server, base, calls } = await startMock();
@@ -76,7 +76,25 @@ const DLG = `document.querySelector('dialog.settings')`;
 const typeChat = (text) => js(`(document.getElementById('input').value=${JSON.stringify(text)}, document.getElementById('input').dispatchEvent(new Event('input')), document.getElementById('composer').requestSubmit(), 1)`);
 const replyDone = (n) => until(`!document.getElementById('send').classList.contains('stop') && document.querySelectorAll('.turn').length === ${n}`, 8000);
 const lastReply = () => js(`document.querySelector('.turn.assistant:last-child .md').textContent`);
-const pickModel = (model) => js(`([...document.querySelectorAll('#model-menu button')].find((b) => b.querySelector('.m-name').textContent === ${JSON.stringify(model)}).click(), 1)`);
+// The model picker, used as a person would: open it from the composer, find the service heading, the account
+// heading (shown when a service has several accounts) and the model, and click that row.
+const openPicker = async () => {
+  if (!(await js(`document.getElementById('model-menu').matches(':popover-open')`))) await js(`(document.getElementById('model-btn').click(), 1)`);
+  await until(`document.getElementById('model-menu').matches(':popover-open') && !!document.querySelector('#mp-list')`);
+};
+const pickerRows = `(() => { let service = '', account = ''; const out = [];
+  for (const el of document.querySelectorAll('#mp-list > *')) {
+    if (el.classList.contains('mp-h')) { service = el.textContent; account = ''; }
+    else if (el.classList.contains('mp-acct')) account = el.textContent;
+    else if (el.classList.contains('mp-row')) out.push({ el, service, account, name: el.querySelector('.m-name').textContent });
+  } return out; })()`;
+const choose = async (model, service, account) => {
+  await openPicker();
+  const ok = await js(`(() => { const r = ${pickerRows}.find((r) => r.name === ${JSON.stringify(model)} && r.service !== 'Recent' && r.service !== 'This chat' && (${JSON.stringify(service ?? null)} === null || r.service === ${JSON.stringify(service ?? null)}) && (${JSON.stringify(account ?? null)} === null || r.account === ${JSON.stringify(account ?? null)})); if (!r) return false; r.el.click(); return true; })()`);
+  assert(ok, `no picker row for ${model} / ${service} / ${account}`);
+  await until(`!document.getElementById('model-menu').matches(':popover-open')`);
+};
+const pickModel = (model) => choose(model);
 const bootstrap = () => js(`window.api.bootstrap()`);
 
 // Settings helpers. Fields are found by their visible label, buttons by their text.
@@ -96,13 +114,13 @@ async function addProvider(preset, name, baseUrl, key, model, advanced) {
   await js(`(document.getElementById('open-settings').click(), 1)`);
   await until(`${DLG}.open && !!document.querySelector('[data-section=providers]')`);
   await js(`(document.querySelector('[data-section=providers]').click(), 1)`);
-  await until(`document.querySelector('.s-head h3').textContent === 'Providers & API' && !document.querySelector('.s-state')`);
-  await clickText('Add provider');
+  await until(`document.querySelector('.s-head h3').textContent === 'Connections' && !document.querySelector('.s-state')`);
+  await clickText('Add service');
   const label = await js(`window.api.bootstrap().then((b) => b.presets.find((p) => p.id === '${preset}').name)`);
   await until(`[...document.querySelectorAll('.s-grid b')].some((b) => b.textContent === ${JSON.stringify(label)})`);
   await js(`([...document.querySelectorAll('.s-grid button')].find((b) => b.querySelector('b').textContent === ${JSON.stringify(label)}).click(), 1)`);
   await until(`!!document.querySelector('dialog.settings form[aria-label="New provider"]')`);
-  await fill('Name', name);
+  if (preset === 'custom') await fill('Service name', name);
   await fill('Base URL', baseUrl);
   await fill('API key', key);
   await fill('Default model', model);
@@ -135,8 +153,8 @@ try {
   await step('first run: Geist font, and Settings opens on Providers with an empty state', async () => {
     await until(`document.readyState === 'complete' && !!window.lumenSettings && ${DLG}?.open`, 20000);
     assert.strictEqual(await js(`getComputedStyle(document.body).fontFamily.includes('Geist')`), true);
-    assert.strictEqual(await js(`document.querySelector('.s-head h3').textContent`), 'Providers & API');
-    assert.match(await js(`document.querySelector('.s-body').textContent`), /No providers yet/);
+    assert.strictEqual(await js(`document.querySelector('.s-head h3').textContent`), 'Connections');
+    assert.match(await js(`document.querySelector('.s-body').textContent`), /No connections yet/);
     await shot('e2e-settings-empty.png');
   });
 
@@ -146,7 +164,7 @@ try {
     assert.strictEqual(await js(`${btn}.querySelector('.txt').textContent`), 'Settings');
     assert.strictEqual(await js(`${btn}.querySelector('use').getAttribute('href')`), '#i-settings');
     assert(!/credential|providers/i.test(await js(`${btn}.querySelector('.txt').textContent`)));
-    assert.strictEqual(await js(`document.getElementById('key-state').textContent`), 'Add a provider');
+    assert.strictEqual(await js(`document.getElementById('key-state').textContent`), 'Add a connection');
     await js(`(${btn}.focus(), 1)`);
     await press('Enter');
     await until(`${DLG}.open && document.querySelector('.s-head h3').textContent === 'General'`);
@@ -192,7 +210,7 @@ try {
 
   await step('sending without a provider opens Settings on Providers', async () => {
     await typeChat('hello');
-    await until(`${DLG}.open && document.querySelector('.s-head h3').textContent === 'Providers & API'`);
+    await until(`${DLG}.open && document.querySelector('.s-head h3').textContent === 'Connections'`);
     await closeSettings();
   });
 
@@ -324,7 +342,7 @@ try {
 
   await step('a provider setting Rust rejects is explained in the editor and nothing is saved', async () => {
     await openSettings('providers');
-    await js(`([...document.querySelectorAll('.s-list button')].find((b) => b.textContent.includes('My server')).click(), 1)`);
+    await js(`([...document.querySelectorAll('.s-list > li > button:not(.s-link)')].find((b) => b.textContent.includes('My server')).click(), 1)`);
     await until(`!!document.querySelector('form[aria-label="Edit provider"]')`);
     await js(`(document.querySelector('details.s-more').open = true, 1)`);
     await clickText('Add parameter');
@@ -340,6 +358,7 @@ try {
   await step('switching models in an open chat is saved on that chat', async () => {
     await js(`([...document.querySelectorAll('#chats .open')].find((b) => b.textContent === 'Hi Gemini').click(), 1)`);
     await pickModel('gpt-test');
+    await until(`window.api.bootstrap().then((b) => b.conversations.find((x) => x.title === 'Hi Gemini').model === 'gpt-test')`);
     const c = (await bootstrap()).conversations.find((x) => x.title === 'Hi Gemini');
     assert.strictEqual(c.model, 'gpt-test');
   });
@@ -348,7 +367,7 @@ try {
     const before = calls.filter((c) => c.path.startsWith('/evil')).length;
     const evil = base.replace('127.0.0.1', 'localhost') + '/evil/v1';
     await openSettings('providers');
-    await js(`([...document.querySelectorAll('.s-list button')].find((b) => b.querySelector('b').textContent === 'OpenAI').click(), 1)`);
+    await js(`([...document.querySelectorAll('.s-list > li > button:not(.s-link)')].find((b) => b.querySelector('b').textContent === 'OpenAI').click(), 1)`);
     await until(`!!document.querySelector('form[aria-label="Edit provider"]')`);
     await fill('Base URL', evil);
     await clickText('Save');
@@ -526,7 +545,7 @@ try {
   await step('deleting a provider: its chats explain the model is gone (regression: raw model ID)', async () => {
     const before = calls.length;
     await openSettings('providers');
-    await js(`([...document.querySelectorAll('.s-list button')].find((b) => b.querySelector('b').textContent === 'Anthropic').click(), 1)`);
+    await js(`([...document.querySelectorAll('.s-list > li > button:not(.s-link)')].find((b) => b.querySelector('b').textContent === 'Anthropic').click(), 1)`);
     await until(`!!document.querySelector('form[aria-label="Edit provider"]')`);
     await clickText('Delete');
     await until(`!!document.querySelector('.s-list')`);
@@ -557,6 +576,201 @@ try {
     assert.strictEqual((await bootstrap()).conversations.length, n - 1);
   });
 
+  // Second accounts on their own mock paths with their own keys (/oa2/ wants sk-oa-999, /gm2/ wants gm-999),
+  // so a key sent to the wrong account's address fails the reply.
+  const addAccount = async (service, label, baseUrl, key, model) => {
+    await openSettings('providers');
+    // A service with several accounts is folded; open it to reach its "Add account" link.
+    await js(`(() => { const b = [...document.querySelectorAll('.s-list > li > button:not(.s-link)')].find((b) => b.querySelector('b').textContent === ${JSON.stringify(service)}); if (b?.getAttribute('aria-expanded') === 'false') b.click(); return 1; })()`);
+    await clickText(`Add ${service} account`);
+    await until(`!!document.querySelector('dialog.settings form[aria-label="New provider"]')`);
+    await fill('Account name', label);
+    await fill('Base URL', baseUrl);
+    await fill('API key', key);
+    await fill('Default model', model);
+    await clickText('Save');
+    await until(`!!document.querySelector('.s-list')`, 8000);
+    await closeSettings();
+  };
+  const chatWith = async (service, account, model, text) => {
+    await js(`(document.getElementById('new-chat').click(), 1)`);
+    await wait(200);
+    const before = calls.length;
+    await choose(model, service, account);
+    await wait(300);
+    assert.strictEqual(calls.length, before, 'choosing a model never sends the draft (regression)');
+    const n = calls.length;
+    await typeChat(text);
+    await replyDone(2);
+    return calls.slice(n);
+  };
+  const expand = async (service) => {
+    await js(`(() => { const b = [...document.querySelectorAll('.s-list > li > button:not(.s-link)')].find((b) => b.querySelector('b').textContent === ${JSON.stringify(service)}); if (b.getAttribute('aria-expanded') === 'false') b.click(); return 1; })()`);
+    await until(`!!document.querySelector('.s-accounts[aria-label="${service} accounts"]')`);
+  };
+  const accounts = async (service) => (await bootstrap()).settings.providers.filter((p) => p.service === service);
+
+  await step('multi-account: a second OpenAI and Gemini account, each chat uses its own account and key', async () => {
+    await addAccount('OpenAI', 'Work', `${base}/oa2/v1`, 'sk-oa-999', 'gpt-test');
+    await addAccount('Google Gemini', 'Work', `${base}/gm2/v1beta`, 'gm-999', 'gem-test');
+    const oa = await accounts('openai'), gm = await accounts('gemini');
+    assert.deepStrictEqual(oa.map((p) => p.label), ['Main', 'Work']);
+    assert.deepStrictEqual(gm.map((p) => p.label), ['Main', 'Work']);
+    const creds = (await bootstrap()).credentials;
+    assert([...oa, ...gm].every((p) => creds[p.id].hasKey));
+    assert(!KEYS.some((k) => settingsFile().includes(k)));
+
+    // Each pick goes to that account's address with that account's key and the exact model id; nothing else.
+    let sent = await chatWith('OpenAI', 'Work', 'gpt-test', 'from work');
+    assert.match(await lastReply(), /Reply \d+ with code/);
+    assert(sent.length && sent.every((c) => c.path.startsWith('/oa2/') && c.headers.authorization === 'Bearer sk-oa-999' && c.body.model === 'gpt-test'), JSON.stringify(sent.map((c) => c.path)));
+    assert.strictEqual(await js(`document.querySelector('#model-name .mn').textContent + '|' + document.querySelector('#model-name .ma').textContent`), 'gpt-test|Work', 'the composer names the account');
+    assert.match(await js(`document.getElementById('model-btn').getAttribute('aria-label')`), /gpt-test, OpenAI · Work/);
+    sent = await chatWith('OpenAI', 'Main', 'gpt-test', 'from main');
+    assert(sent.length && sent.every((c) => c.path.startsWith('/oa/') && c.headers.authorization === 'Bearer sk-oa-111' && c.body.model === 'gpt-test'));
+    sent = await chatWith('Google Gemini', 'Work', 'gem-test', 'gemini work');
+    assert(sent.length && sent.every((c) => c.path === '/gm2/v1beta/models/gem-test:streamGenerateContent' && c.headers['x-goog-api-key'] === 'gm-999'));
+    sent = await chatWith('My server', undefined, 'cu-model', 'custom one');
+    assert(sent.length && sent.every((c) => c.path.startsWith('/cu/')), 'a third service, picked without an account heading');
+
+    // A failing account fails honestly: no retry through another account.
+    await addAccount('OpenAI', 'Broken', `${base}/oa2/v1`, 'sk-oa-bad', 'gpt-test');
+    await js(`(document.getElementById('new-chat').click(), 1)`);
+    await wait(200);
+    await choose('gpt-test', 'OpenAI', 'Broken');
+    const n = calls.length;
+    await typeChat('should fail');
+    await until(`!document.getElementById('send').classList.contains('stop') && /401|key/i.test(document.getElementById('error').textContent + document.querySelector('.turn.assistant:last-child')?.textContent)`, 8000);
+    const tried = calls.slice(n);
+    assert(tried.length && tried.every((c) => c.path.startsWith('/oa2/') && c.headers.authorization === 'Bearer sk-oa-bad'), `only the chosen account was tried: ${JSON.stringify(tried.map((c) => [c.path, c.headers.authorization?.slice(-3)]))}`);
+    const broken = (await accounts('openai')).find((p) => p.label === 'Broken');
+    await openSettings('providers');
+    await expand('OpenAI');
+    await js(`([...document.querySelectorAll('.s-accounts button')].find((b) => b.textContent.includes('Broken')).click(), 1)`);
+    await until(`!!document.querySelector('form[aria-label="Edit provider"]')`);
+    await clickText('Delete');
+    await until(`!!document.querySelector('.s-list')`);
+    await closeSettings();
+    assert(!(await accounts('openai')).some((p) => p.id === broken.id));
+  });
+
+  await step('multi-account: grouped list, rename keeps the key, deleting one account keeps the other', async () => {
+    await openSettings('providers');
+    assert.match(await js(`document.querySelector('.s-list').textContent`), /OpenAI\s*2 accounts/);
+    assert.strictEqual(await js(`[...document.querySelectorAll('.s-list > li > button:not(.s-link)')].find((b) => b.querySelector('b').textContent === 'Google Gemini').getAttribute('aria-expanded')`), 'false', 'accounts stay folded until asked for');
+    await expand('OpenAI');
+    await js(`([...document.querySelectorAll('.s-accounts button')].find((b) => b.textContent.includes('Work')).click(), 1)`);
+    await until(`!!document.querySelector('form[aria-label="Edit provider"]')`);
+    await fill('Account name', 'Client A');
+    await clickText('Save');
+    await until(`!!document.querySelector('.s-list')`, 8000);
+    const work = (await accounts('openai')).find((p) => p.baseUrl.includes('/oa2/'));
+    assert.strictEqual(work.label, 'Client A');
+    assert((await bootstrap()).credentials[work.id].hasKey, 'renaming keeps the key');
+
+    const gmWork = (await accounts('gemini')).find((p) => p.label === 'Work');
+    await expand('Google Gemini');
+    await js(`([...document.querySelectorAll('.s-accounts button')].find((b) => b.textContent.includes('Work')).click(), 1)`);
+    await until(`!!document.querySelector('form[aria-label="Edit provider"]')`);
+    await clickText('Delete');
+    await until(`!!document.querySelector('.s-list')`);
+    await closeSettings();
+    const gm = await accounts('gemini');
+    assert.deepStrictEqual(gm.map((p) => p.label), ['Main']);
+    const creds = (await bootstrap()).credentials;
+    assert(!creds[gmWork.id] && creds[gm[0].id].hasKey, 'only the deleted account loses its key');
+    assert(!lumenCreds().some((t) => t.includes(gmWork.id)), 'its credential store entry is gone');
+    const sent = await chatWith('Google Gemini', undefined, 'gem-test', 'still here');
+    assert(sent.every((c) => c.path.startsWith('/gm/') && c.headers['x-goog-api-key'] === 'gm-333'));
+  });
+
+  await step('Stage C presets: two Mistral accounts and xAI (Responses) route by the explicit pick', async () => {
+    await addProvider('mistral', '', `${base}/ms/v1`, 'ms-111', 'mistral-test');
+    await addAccount('Mistral AI', 'Work', `${base}/ms2/v1`, 'ms-222', 'mistral-test');
+    await addProvider('xai', '', `${base}/xa/v1`, 'xa-111', 'grok-test');
+    const ms = await accounts('mistral');
+    assert.deepStrictEqual(ms.map((p) => p.label), ['Main', 'Work']);
+    assert.strictEqual((await accounts('xai'))[0].protocol, 'responses');
+    let sent = await chatWith('Mistral AI', 'Work', 'mistral-test', 'mistral work');
+    assert(sent.length && sent.every((c) => c.path === '/ms2/v1/chat/completions' && c.headers.authorization === 'Bearer ms-222' && c.body.model === 'mistral-test'), JSON.stringify(sent.map((c) => c.path)));
+    sent = await chatWith('Mistral AI', 'Main', 'mistral-test', 'mistral main');
+    assert(sent.length && sent.every((c) => c.path === '/ms/v1/chat/completions' && c.headers.authorization === 'Bearer ms-111'));
+    sent = await chatWith('xAI', undefined, 'grok-test', 'grok');
+    assert(sent.length && sent.every((c) => c.path === '/xa/v1/responses' && c.headers.authorization === 'Bearer xa-111' && c.body.model === 'grok-test'));
+    assert.match(await lastReply(), /Reply \d+ with code/);
+    // Discovery reads Mistral's own context field; the list comes from that account only.
+    const models = await js(`window.__TAURI__.core.invoke('models_fetch', { provider: ${JSON.stringify(ms[1])}, secret: {} })`);
+    assert.deepStrictEqual(models, [{ id: 'mistral-test', name: 'mistral-test', facts: { context: { value: 32768, source: 'provider' }, imageInput: { value: true, source: 'provider' } } }, { id: 'mistral-extra', name: 'mistral-extra', facts: {} }], 'Work\'s own list, the repeated id listed once, the invalid context unknown');
+    assert(calls.filter((c) => c.path.startsWith('/ms')).every((c) => c.headers.authorization === (c.path.startsWith('/ms2/') ? 'Bearer ms-222' : 'Bearer ms-111')), 'no key crossed accounts');
+  });
+
+  await step('Stage D: model facts stay with their account, keep their source, and unknown stays unknown', async () => {
+    const [main, work] = await accounts('mistral');
+    const section = (p) => `document.querySelector('section[aria-labelledby="m-${p.id}"]')`;
+    const model = async (p, id) => (await accounts('mistral')).find((x) => x.id === p.id).models.find((m) => m.id === id);
+    await openSettings('models');
+    assert.strictEqual(await js(`document.getElementById('m-${work.id}').textContent`), 'Mistral AI · Work', 'two accounts are told apart');
+    for (const p of [main, work]) {
+      await js(`([...${section(p)}.querySelectorAll('button')].find((b) => b.textContent === 'Find available models').click(), 1)`);
+      await until(`/models available/.test(${section(p)}.textContent)`, 8000);
+    }
+    await js(`(${section(work)}.querySelector('input[type=checkbox][value="mistral-extra"]').click(), 1)`);
+    await js(`([...${section(work)}.querySelectorAll('button')].find((b) => b.textContent.startsWith('Add 1')).click(), 1)`);
+    await until(`window.api.bootstrap().then((b) => b.settings.providers.find((p) => p.id === ${JSON.stringify(work.id)}).models.some((m) => m.id === 'mistral-extra'))`);
+    const a = await model(main, 'mistral-test'), b = await model(work, 'mistral-test'), x = await model(work, 'mistral-extra');
+    assert.strictEqual(a.facts.context.value, 131072);
+    assert.deepStrictEqual([a.facts.tools.value, a.facts.imageInput.value, a.facts.tools.source], [true, false, 'provider']);
+    assert.match(a.facts.context.checked, /^\d{4}-\d{2}-\d{2}$/, 'dated when read');
+    assert.strictEqual(b.facts.context.value, 32768, 'same id, other account: its own context');
+    assert.strictEqual(b.facts.imageInput.value, true);
+    assert.strictEqual(b.facts.tools, undefined, "Main's tool support does not leak to Work");
+    assert.deepStrictEqual([x.facts, x.own], [{}, {}], 'nothing reported: unknown');
+    assert.strictEqual(await model(main, 'mistral-extra'), undefined, 'only Work lists it');
+
+    // The user's own value is kept apart from the reported one and can be cleared.
+    await js(`([...${section(main)}.querySelectorAll('button')].find((b) => b.textContent === 'Capabilities').click(), 1)`);
+    const sel = `cap-${main.id}|mistral-test-tools`;
+    await until(`!!document.getElementById(${JSON.stringify(sel)})`);
+    assert.match(await js(`document.getElementById(${JSON.stringify(sel)}).options[0].textContent`), /^Yes, from the account's model list, \d{4}/);
+    await setById(sel, 'no');
+    await until(`window.api.bootstrap().then((b) => b.settings.providers.find((p) => p.id === ${JSON.stringify(main.id)}).models[0].own.tools?.value === false)`);
+    let m = await model(main, 'mistral-test');
+    assert.deepStrictEqual([m.own.tools.source, m.facts.tools.value], ['user', true], 'override saved as the user\'s; the list value untouched');
+    await setById(sel, '');
+    await until(`window.api.bootstrap().then((b) => !b.settings.providers.find((p) => p.id === ${JSON.stringify(main.id)}).models[0].own.tools)`);
+    const ctx = `[aria-label="Context window for mistral-test"]`;
+    await js(`(() => { const el = ${section(main)}.querySelector('${ctx}'); el.value = '64000'; el.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
+    await until(`window.api.bootstrap().then((b) => b.settings.providers.find((p) => p.id === ${JSON.stringify(main.id)}).models[0].own.context?.value === 64000)`);
+    m = await model(main, 'mistral-test');
+    assert.strictEqual(m.facts.context.value, 131072, 'reported context kept');
+    assert.strictEqual((await model(work, 'mistral-test')).own.context, undefined, 'the other account is untouched');
+    await closeSettings();
+
+    // The picker shows them without asking the network, per account, with unknowns said plainly.
+    await js(`(document.getElementById('new-chat').click(), 1)`);
+    await wait(200);
+    const before = calls.length;
+    await openPicker();
+    await wait(400);
+    assert.strictEqual(calls.length, before, 'opening the picker sends no request');
+    const rowOf = (acct, id) => `${pickerRows}.find((r) => r.service === 'Mistral AI' && r.account === ${JSON.stringify(acct)} && r.name === ${JSON.stringify(id)}).el`;
+    assert.strictEqual(await js(`${rowOf('Main', 'mistral-test')}.querySelector('.m-desc').textContent`), '64K context');
+    assert.strictEqual(await js(`${rowOf('Work', 'mistral-test')}.querySelector('.m-desc').textContent`), '33K context · images');
+    assert.strictEqual(await js(`${rowOf('Work', 'mistral-extra')}.querySelector('.m-desc').textContent`), '');
+    const said = await js(`${rowOf('Work', 'mistral-test')}.getAttribute('aria-description')`);
+    assert.match(said, /Not known: tools, JSON schema, streaming\./);
+    assert.match(said, /The account's model list, \d{4}-\d{2}-\d{2}: context, images\./);
+    assert.match(await js(`${rowOf('Main', 'mistral-test')}.getAttribute('aria-description')`), /Set by you: context\./);
+    await js(`(${rowOf('Work', 'mistral-test')}.focus(), 1)`);
+    assert.match(await js(`document.querySelector('.mp-detail:not([hidden])').textContent`), /Context: 32,768 tokens/);
+    await js(`(document.getElementById('model-menu').hidePopover(), 1)`);
+    assert.strictEqual(calls.length, before, 'still no request');
+
+    // Picking sends the exact id to the chosen account only.
+    const sent = await chatWith('Mistral AI', 'Work', 'mistral-extra', 'extra');
+    assert(sent.length && sent.every((c) => c.path === '/ms2/v1/chat/completions' && c.headers.authorization === 'Bearer ms-222' && c.body.model === 'mistral-extra'));
+  });
+
   await step('no key value anywhere in the page, inputs, settings file or network log', async () => {
     assert.deepStrictEqual(await secretsVisible(), []);
     const log = await js(`window.__TAURI__.core.invoke('netlog_get')`);
@@ -576,6 +790,7 @@ try {
     await wait(800);
     const after = await bootstrap();
     assert.strictEqual(after.settings.providers.length, before.settings.providers.length);
+    assert.deepStrictEqual(after.settings.providers.map((p) => [p.id, p.service, p.label]), before.settings.providers.map((p) => [p.id, p.service, p.label]), 'accounts keep their names');
     assert.deepStrictEqual(after.conversations.map((c) => c.messages.length), before.conversations.map((c) => c.messages.length));
     assert(Object.values(after.credentials).every((c) => c.hasKey));
     const s = after.settings;
@@ -591,9 +806,11 @@ try {
   console.error('FAIL', e.message);
   if (problems.length) console.error('page errors:', problems);
   console.error('mock calls:', calls.map((c) => c.path).join(', '));
+  console.error('last calls:', JSON.stringify(calls.slice(-3).map((c) => [c.path, JSON.stringify(c.body?.messages || c.body?.contents || '').slice(-120)])));
   console.error('passed before the failure:', results.join(' | '));
   code = 1;
   try { await shot('e2e-failure.png'); } catch {}
+  try { console.error('page state:', JSON.stringify(await js(`({ error: document.getElementById('error').textContent, turns: [...document.querySelectorAll('.turn')].map((t) => t.className + ': ' + t.textContent.slice(0, 80)), input: document.getElementById('input').value, title: document.getElementById('title-text').textContent })`))); } catch {}
   try { await js(`window.__TAURI__.core.invoke('data_delete_all')`); } catch {}
 }
 try { ws.close(); } catch {}

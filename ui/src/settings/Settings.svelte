@@ -18,7 +18,7 @@
     { id: 'general', label: 'General', view: General },
     { id: 'appearance', label: 'Appearance', view: Appearance },
     { id: 'shortcuts', label: 'Shortcuts', view: Shortcuts },
-    { id: 'providers', label: 'Providers & API', view: Providers },
+    { id: 'providers', label: 'Connections', view: Providers },
     { id: 'models', label: 'Models', view: Models },
     { id: 'behavior', label: 'AI Behavior', view: Behavior },
     { id: 'prompts', label: 'Instructions & Prompts', view: Prompts },

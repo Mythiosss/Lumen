@@ -8,7 +8,7 @@ mod openai;
 mod responses;
 
 use crate::chat::{ChatRequest, Protocol, Reply};
-use crate::config::Provider;
+use crate::config::{Facts, Provider};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,9 +20,17 @@ pub(crate) use anthropic::to_part as anthropic_part;
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
-    pub context: Option<u64>,
+    /// Only what this model list reported; everything else stays unknown.
+    pub facts: Facts,
+}
+
+/// A model list as returned by an adapter: first entry per id, so one id never becomes two rows
+/// with different facts.
+pub(crate) fn dedupe(list: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    let mut seen = std::collections::HashSet::new();
+    list.into_iter()
+        .filter(|m| seen.insert(m.id.clone()))
+        .collect()
 }
 
 /// Which `Sampling` fields a protocol actually sends. The UI shows the rest as "not sent".

@@ -236,6 +236,14 @@ pub fn provider_save(
         };
     }
     st.settings.normalize();
+    // normalize fills in a default account name, so return the account as stored.
+    let p = st
+        .settings
+        .providers
+        .iter()
+        .find(|x| x.id == p.id)
+        .cloned()
+        .unwrap_or(p);
     st.save_settings()?;
     changed(&app, window.label(), "settings");
     Ok(ProviderSaved {
@@ -261,19 +269,19 @@ pub async fn provider_delete(
         .providers
         .iter()
         .find(|p| p.id == id)
-        .map(|p| p.name.clone())
+        .map(|p| format!("{} · {}", p.name, p.label))
         .unwrap_or_default();
     if name.is_empty() {
-        return Err("That provider no longer exists.".into());
+        return Err("That account no longer exists.".into());
     }
-    let message = format!("Delete “{name}” and remove its saved key from the credential store? Chats keep their messages.");
+    let message = format!("Delete the account “{name}” and remove its saved key from the credential store? Other accounts keep their keys, and chats keep their messages.");
     let Some(done) = confirm::ask(
         &app,
         &window,
         Ask {
-            title: "Delete provider",
+            title: "Delete account",
             message: &message,
-            ok: "Delete provider",
+            ok: "Delete account",
             tone: Tone::Danger,
             wide: false,
         },
@@ -284,8 +292,9 @@ pub async fn provider_delete(
     };
     let r = (|| {
         let mut st = state.store.lock().unwrap();
-        st.settings.providers.retain(|p| p.id != id);
+        // The key first: if that fails the account stays, instead of an account-less key staying behind.
         Secret::delete(state.creds.as_ref(), &id)?;
+        st.settings.providers.retain(|p| p.id != id);
         st.settings.normalize();
         st.save_settings()?;
         changed(&app, window.label(), "settings");
@@ -309,8 +318,8 @@ pub fn provider_duplicate(
         return Err("That provider no longer exists.".into());
     };
     copy.id = new_id("p");
-    copy.name = format!("{} (copy)", copy.name);
-    Secret::load(state.creds.as_ref(), &id).store(state.creds.as_ref(), &copy.id)?;
+    copy.label = format!("{} (copy)", copy.label.chars().take(53).collect::<String>());
+    // Accounts never share a key: the copy gets the settings only, and its own key is entered for it.
     st.settings.providers.push(copy.clone());
     st.save_settings()?;
     changed(&app, window.label(), "settings");
@@ -406,6 +415,12 @@ pub async fn chat_send(
             .find(|c| c.id == conv_id)
             .cloned()
             .unwrap_or_default();
+        // A chat only changes account through the model menu (chat_update), never by a send.
+        if !conv.provider.is_empty() && conv.provider != provider {
+            return Ok(
+                json!({"error": "This chat uses another account. Choose the account in the model menu first."}),
+            );
+        }
         let mut history = conv.messages.clone();
         if retry {
             // Retry replaces the last exchange; the stored chat is only changed if the new reply succeeds.
@@ -641,6 +656,13 @@ async fn ask_save(
 }
 
 async fn ask_open(app: &AppHandle, title: &str) -> Option<std::path::PathBuf> {
+    // Debug builds only: e2e/dialog.mjs names the file, because the native picker can't be driven without
+    // OS keyboard input aimed at whatever window is in front. Release builds always show the picker.
+    if cfg!(debug_assertions) {
+        if let Ok(p) = std::env::var("LUMEN_E2E_PICK") {
+            return Some(p.into());
+        }
+    }
     let (tx, rx) = oneshot::channel();
     app.dialog()
         .file()
@@ -767,10 +789,21 @@ pub async fn data_restore(
     let r = (|| {
         let mut st = state.store.lock().unwrap();
         apply_side_effects(&app, &st.settings, &settings)?;
+        let gone: Vec<String> = st
+            .settings
+            .providers
+            .iter()
+            .filter(|p| !settings.providers.iter().any(|n| n.id == p.id))
+            .map(|p| p.id.clone())
+            .collect();
         st.settings = settings;
         st.convs = convs;
         st.save_settings()?;
         st.save_convs()?;
+        // Accounts the backup doesn't have are gone, so their keys go too (none are left unlisted).
+        for id in &gone {
+            Secret::delete(state.creds.as_ref(), id)?;
+        }
         changed(&app, window.label(), "all");
         Ok(Some(
             json!({"conversations": st.convs.len(), "providers": st.settings.providers.len()}),

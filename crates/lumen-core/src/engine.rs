@@ -75,7 +75,7 @@ pub fn prepare(
         dropped += cut;
     }
 
-    if let (true, Some(window)) = (settings.behavior.fit_context, cfg.and_then(|m| m.context)) {
+    if let (true, Some(window)) = (settings.behavior.fit_context, cfg.and_then(|m| m.context())) {
         // shortcut: ~3 characters per token is a deliberately cautious estimate; exact counts would need each provider's tokenizer.
         let est = |m: &Message| {
             serde_json::to_string(&m.parts)
@@ -260,7 +260,14 @@ mod tests {
         let small = Provider {
             models: vec![ModelCfg {
                 id: "m".into(),
-                context: Some(60),
+                own: crate::config::Facts {
+                    context: Some(crate::config::Tokens {
+                        value: 60,
+                        source: crate::config::Source::User,
+                        checked: None,
+                    }),
+                    ..Default::default()
+                },
                 params: Params {
                     max_tokens: Some(20),
                     ..Default::default()

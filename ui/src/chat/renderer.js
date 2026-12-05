@@ -1,5 +1,7 @@
 import { actionFor } from '../lib/shortcuts.ts';
 import { modelLabel, replyTag } from '../lib/models.ts';
+import * as pickerData from '../lib/picker.ts';
+import * as facts from '../lib/facts.ts';
 import { applyAppearance } from '../lib/appearance.ts';
 
 const $ = (id) => document.getElementById(id);
@@ -34,53 +36,187 @@ function greet() {
 
 /* Models */
 
-function models() {
-  return S.settings.providers.filter((p) => p.enabled).flatMap((p) => {
-    const ids = [...new Set([p.defaultModel, ...p.models.map((m) => m.id)].filter(Boolean))];
-    return ids.map((id) => ({ provider: p.id, model: id, name: p.models.find((m) => m.id === id)?.alias || id, providerName: p.name }));
-  });
-}
 const sameRef = (a, b) => a?.provider === b?.provider && a?.model === b?.model;
 
-// The open chat's model, or the one chosen for a new chat.
+// The open chat's model and account, or the one chosen for a new chat. A chat with an account keeps it,
+// even with no model chosen yet: it never falls back to another account.
 function selected() {
   const c = conv();
-  if (c?.provider && c?.model) return { provider: c.provider, model: c.model };
+  if (c?.provider) return { provider: c.provider, model: c.model || '' };
   if (pick) return pick;
   const g = S.settings.general || {};
   return (g.newChatModel === 'last' && S.settings.recent?.[0]) || S.settings.defaultModel;
 }
 
+/* Model picker: services, their accounts, their models. Search appears once there is enough to search. */
+
+const SEARCH_FROM = 9; // entries; below this the whole list fits at a glance
+const pickerEntries = () => pickerData.entries(S.settings.providers, S.presets, S.credentials);
+
 function renderModels() {
   const sel = selected();
-  const list = models();
   const label = modelLabel(sel, S.settings.providers);
-  // A chat whose provider was removed or turned off keeps its model; say why it can't be used.
-  $('model-name').textContent = label.available ? label.name : 'Choose a model';
-  $('model-btn').title = label.name && !label.available ? `${label.name}: ${label.note}` : '';
-  const items = list.map((m) => {
-    const b = document.createElement('button');
-    b.setAttribute('role', 'menuitemradio');
-    b.setAttribute('aria-checked', String(sameRef(m, sel)));
-    b.innerHTML = `<span class="m-text"><span class="m-name"></span><span class="m-desc"></span></span>${icon('check')}`;
-    b.querySelector('.m-name').textContent = m.name;
-    b.querySelector('.m-desc').textContent = m.providerName;
-    b.onclick = () => chooseModel({ provider: m.provider, model: m.model });
-    return b;
-  });
-  if (!items.length) {
-    const b = document.createElement('button');
-    b.innerHTML = '<span class="m-text"><span class="m-name">Add a provider</span><span class="m-desc">No models yet</span></span>';
-    b.onclick = () => { $('model-menu').hidePopover(); openSettings('providers'); };
-    items.push(b);
+  const p = providerOf(sel?.provider);
+  // The button always says which account is used when the service has more than one.
+  const shared = p && pickerData.accountsIn(S.settings.providers, pickerData.serviceKey(p)) > 1;
+  const name = $('model-name');
+  name.replaceChildren();
+  if (!label.available) name.append(span('mn', 'Choose a model'));
+  else {
+    name.append(span('mn', label.name));
+    if (shared && p.label) name.append(span('ma', p.label));
   }
-  $('model-menu').replaceChildren(...items);
+  $('model-btn').title = !label.name ? '' : label.available ? `${label.name} · ${label.note}` : `${label.name}: ${label.note}`;
+  $('model-btn').setAttribute('aria-label', label.available ? `Model: ${label.name}, ${label.note}. Change model` : 'Choose a model');
+  if ($('model-menu').matches(':popover-open')) renderPicker(false);
 }
+
+function span(cls, text) {
+  const s = document.createElement('span');
+  s.className = cls;
+  s.textContent = text;
+  return s;
+}
+
+function row(e, sel, desc) {
+  const b = document.createElement('button');
+  b.type = 'button'; // the picker sits inside the composer form: a row must never send the draft
+  b.className = 'mp-row';
+  b.setAttribute('role', 'menuitemradio');
+  b.setAttribute('aria-checked', String(sameRef(e, sel)));
+  b.dataset.provider = e.provider;
+  b.dataset.model = e.model;
+  b.innerHTML = `<span class="m-text"><span class="m-name"></span><span class="m-desc"></span></span>${icon('check')}`;
+  b.querySelector('.m-name').textContent = e.name;
+  b.querySelector('.m-name').title = e.model;
+  b.querySelector('.m-desc').textContent = desc;
+  if (e.facts) b.setAttribute('aria-description', factText(e.facts).join(' '));
+  if (e.problem) b.classList.add('warn');
+  b.onclick = () => chooseModel({ provider: e.provider, model: e.model });
+  return b;
+}
+// Every fact of a model with where it came from, for the details line and screen readers.
+function factText(f) {
+  const lines = facts.summary(f);
+  return [lines.known, ...lines.sources];
+}
+let shown = []; // the entries the open picker was built from
+// The details line under the list follows the focused or hovered row; it stays hidden otherwise.
+function showDetail(rowEl) {
+  const d = $('model-menu').querySelector('.mp-detail');
+  const e = rowEl && shown.find((x) => x.provider === rowEl.dataset.provider && x.model === rowEl.dataset.model);
+  d.hidden = !e;
+  if (!e) return;
+  const [values, ...sources] = factText(e.facts);
+  d.replaceChildren(span('mp-dv', values), ...sources.map((t) => span('mp-ds', t)));
+}
+const desc = (e) => e.problem || [e.name !== e.model ? e.model : '', facts.hint(e.facts)].filter(Boolean).join(' · ');
+const head = (cls, text) => { const d = span(cls, text); d.setAttribute('role', 'presentation'); return d; };
+
+// Builds the menu. `fresh` (on open) also resets the search box.
+function renderPicker(fresh) {
+  const menu = $('model-menu');
+  const sel = selected();
+  const all = (shown = pickerEntries());
+  let search = menu.querySelector('.mp-search');
+  if (fresh || !menu.querySelector('.mp-list')) {
+    menu.replaceChildren();
+    search = null;
+    if (all.length >= SEARCH_FROM) {
+      search = document.createElement('input');
+      search.type = 'search';
+      search.className = 'mp-search';
+      search.placeholder = 'Search models or accounts';
+      search.setAttribute('aria-label', 'Search models or accounts');
+      search.setAttribute('aria-controls', 'mp-list');
+      search.oninput = () => { renderPicker(false); menu.querySelector('.mp-list').scrollTop = 0; };
+      menu.append(search);
+    }
+    const list = document.createElement('div');
+    list.id = 'mp-list';
+    list.className = 'mp-list';
+    list.setAttribute('role', 'menu');
+    list.setAttribute('aria-label', 'Models');
+    menu.append(list);
+    const detail = document.createElement('div');
+    detail.className = 'mp-detail';
+    detail.hidden = true;
+    detail.setAttribute('aria-hidden', 'true'); // rows carry the same text as their description
+    menu.append(detail);
+    list.addEventListener('focusin', (ev) => showDetail(ev.target.closest('.mp-row')));
+    list.addEventListener('mouseover', (ev) => { const r = ev.target.closest('.mp-row'); if (r) showDetail(r); });
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'mp-manage';
+    manage.textContent = all.length ? 'Manage models and accounts' : 'Add a connection';
+    manage.onclick = () => { menu.hidePopover(); openSettings(all.length ? 'models' : 'providers'); };
+    menu.append(manage);
+  }
+  const q = search?.value.trim() || '';
+  const found = pickerData.search(all, q);
+  const out = [];
+  if (!all.length) out.push(head('mp-empty', 'No models yet. Add a connection to start.'));
+  else if (!found.length) out.push(head('mp-empty', `No model or account matches “${q}”.`));
+  // The chat's own model when its account no longer lists it: shown, never swapped for another.
+  const p = providerOf(sel?.provider);
+  if (!q && sel?.model && p?.enabled && !all.some((e) => sameRef(e, sel))) {
+    out.push(head('mp-h', 'This chat'));
+    const e = { provider: p.id, model: sel.model, name: sel.model, problem: 'not listed' };
+    out.push(row(e, sel, `Not in ${p.label || p.name}'s model list`));
+  }
+  if (!q && all.length >= SEARCH_FROM) {
+    const recent = pickerData.recent(S.settings.recent || [], all);
+    if (recent.length) {
+      out.push(head('mp-h', 'Recent'));
+      for (const e of recent) out.push(row(e, sel, e.problem || [`${e.serviceName} · ${e.account}`, facts.hint(e.facts)].filter(Boolean).join(' · ')));
+    }
+  }
+  for (const g of pickerData.group(found)) {
+    out.push(head('mp-h', g.name));
+    const many = pickerData.accountsIn(S.settings.providers, g.key) > 1;
+    for (const a of g.accounts) {
+      if (many) out.push(head('mp-acct', a.label));
+      for (const e of a.entries) out.push(row(e, sel, desc(e)));
+    }
+  }
+  menu.querySelector('.mp-list').replaceChildren(...out);
+}
+
+$('model-menu').addEventListener('toggle', (e) => {
+  if (e.newState !== 'open') {
+    // Back to typing, unless the user clicked somewhere else on purpose.
+    if (!document.activeElement || document.activeElement === document.body || $('model-menu').contains(document.activeElement)) $('input').focus();
+    return;
+  }
+  renderPicker(true);
+  const menu = $('model-menu');
+  const checked = menu.querySelector('.mp-row[aria-checked="true"]');
+  checked?.scrollIntoView({ block: 'nearest' });
+  (menu.querySelector('.mp-search') || checked || menu.querySelector('.mp-row'))?.focus();
+});
+
+$('model-menu').addEventListener('keydown', (e) => {
+  const menu = $('model-menu');
+  const rows = [...menu.querySelectorAll('.mp-row')];
+  const search = menu.querySelector('.mp-search');
+  const at = rows.indexOf(document.activeElement);
+  const go = (i) => { e.preventDefault(); rows[i]?.focus(); rows[i]?.scrollIntoView({ block: 'nearest' }); };
+  // A search box would use Escape to clear itself; here Escape always closes the picker.
+  if (e.key === 'Escape') { e.preventDefault(); menu.hidePopover(); }
+  else if (e.key === 'ArrowDown') go(at < 0 ? 0 : Math.min(at + 1, rows.length - 1));
+  else if (e.key === 'ArrowUp') { if (at <= 0 && search) { e.preventDefault(); search.focus(); } else go(Math.max(at - 1, 0)); }
+  else if (e.key === 'Home' && at >= 0) go(0);
+  else if (e.key === 'End' && at >= 0) go(rows.length - 1);
+  else if (e.key === 'Enter' && document.activeElement === search && rows.length) { e.preventDefault(); rows[0].click(); }
+  // Typing on a row goes to the search box.
+  else if (search && at >= 0 && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) search.focus();
+});
 
 async function chooseModel(ref) {
   $('model-menu').hidePopover();
   const c = conv();
   try {
+    // Changing a chat's account or model is always this explicit choice; nothing else changes it.
     if (c) Object.assign(c, await window.api.updateChat(c.id, ref));
     else {
       pick = ref;
@@ -121,7 +257,7 @@ function renderSidebar() {
   }
   $('chats').replaceChildren(...items);
   const ready = S.settings.providers.filter((p) => p.enabled && (S.credentials[p.id]?.hasKey || p.auth?.kind === 'none'));
-  $('key-state').textContent = ready.length ? '' : 'Add a provider';
+  $('key-state').textContent = ready.length ? '' : 'Add a connection';
   $('open-settings').classList.toggle('warn', !ready.length);
 }
 
@@ -236,6 +372,7 @@ window.api.onDelta((convId, delta) => {
   live.buf += delta;
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => {
+    if (!live || live.convId !== convId) return;
     setMarkdown(live.md, live.buf);
     if (current === convId) scrollDown();
   });
@@ -258,7 +395,7 @@ async function send(text, retry = false) {
   if (retry) $('thread').lastElementChild.remove();
   const el = assistantTurn('', null);
   el.classList.add('pending');
-  el.querySelector('.msg-actions').insertAdjacentHTML('beforebegin', `<svg class="loader" aria-hidden="true"><use href="#i-mark"/></svg>`);
+  el.querySelector('.msg-actions').insertAdjacentHTML('beforebegin', `<svg class="loader" aria-hidden="true"><use href="#i-logo"/></svg>`);
   live = { convId, userEl, el, md: el.querySelector('.md'), buf: '', title: text.slice(0, 60) };
   if (!$('title-text').textContent) $('title-text').textContent = live.title;
   setBusy(true);
@@ -266,6 +403,7 @@ async function send(text, retry = false) {
 
   let res;
   try { res = await window.api.send(convId, text, retry, ref.provider, ref.model); } catch (e) { res = { error: String(e) }; }
+  cancelAnimationFrame(frame);
   live = null;
   setBusy(false);
 

@@ -20,6 +20,7 @@
 
   let stage = $state<'asking' | 'working' | 'failed'>('asking');
   let error = $state('');
+  let cancelled = false;
   let dialog: HTMLDialogElement;
   let first = $state<HTMLButtonElement>();
 
@@ -42,7 +43,10 @@
   }
 
   function no() {
-    if (stage !== 'working') cancel();
+    if (stage !== 'working' && !cancelled) {
+      cancelled = true;
+      cancel();
+    }
   }
 
   // Escape fires "cancel" on a modal dialog: route it through no() so it never closes mid-action.
@@ -51,8 +55,14 @@
     no();
   }
 
-  // Keep Tab inside the dialog, cycling through its enabled buttons.
+  // Handle Escape directly (Chromium CloseWatcher ignores Escape on a fresh window without prior
+  // user activation) and keep Tab inside the dialog, cycling through its enabled buttons.
   function trap(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      no();
+      return;
+    }
     if (e.key !== 'Tab') return;
     const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     if (!buttons.length) return e.preventDefault();

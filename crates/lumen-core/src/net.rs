@@ -77,9 +77,21 @@ pub fn destination(p: &Provider) -> String {
     } else {
         origin(&p.endpoint)
     };
-    format!("{} {} {}", origin(base), endpoint, p.proxy.trim())
+    let mut d = format!("{} {} {}", origin(base), endpoint, p.proxy.trim())
         .trim()
-        .to_string()
+        .to_string();
+    // Turning certificate checks off also needs the key entered again: anyone on the path could read it.
+    if !p.verify_tls {
+        d.push_str(" insecure");
+    }
+    d
+}
+
+/// The origin (scheme, host, port) of a URL, or "" when it doesn't parse.
+fn origin_of(u: &str) -> String {
+    Url::parse(u)
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_default()
 }
 
 pub fn public_url(url: &str) -> String {
@@ -171,13 +183,23 @@ impl<'a> Conn<'a> {
     }
 
     fn chat_url(&self, model: &str, stream: bool) -> Result<String, String> {
-        if !self.p.endpoint.is_empty() {
-            return Ok(self
+        let (url, bound) = if !self.p.endpoint.is_empty() {
+            let url = self
                 .p
                 .endpoint
-                .replace("{model}", model.strip_prefix("models/").unwrap_or(model)));
+                .replace("{model}", model.strip_prefix("models/").unwrap_or(model));
+            (url, self.p.endpoint.replace("{model}", "m"))
+        } else {
+            let base = self.base()?;
+            (self.a.chat_url(&base, model, stream), base)
+        };
+        // The model id is put into the URL. It must never change where the request (and the key) goes.
+        if origin_of(&url).is_empty() || origin_of(&url) != origin_of(&bound) {
+            return Err(self.err(
+                "this model name would change the server address, so the request was not sent.",
+            ));
         }
-        Ok(self.a.chat_url(&self.base()?, model, stream))
+        Ok(url)
     }
 
     fn client(&self) -> Result<Client, String> {
@@ -194,6 +216,19 @@ impl<'a> Conn<'a> {
         if !self.p.verify_tls {
             b = b.danger_accept_invalid_certs(true);
         }
+        // reqwest drops only Authorization on a cross-host redirect, not x-api-key, x-goog-api-key or custom
+        // key headers. Follow redirects only within the same origin.
+        b = b.redirect(reqwest::redirect::Policy::custom(|a| {
+            let same = a
+                .previous()
+                .first()
+                .is_some_and(|first| first.origin() == a.url().origin());
+            if same && a.previous().len() < 5 {
+                a.follow()
+            } else {
+                a.stop()
+            }
+        }));
         b.build().map_err(|e| self.err(&e.to_string()))
     }
 
@@ -413,7 +448,7 @@ impl<'a> Conn<'a> {
             return Err(self.http_err(status, &text));
         }
         let body: Value = serde_json::from_str(&text).map_err(|_| self.format_err(&text))?;
-        Ok(self.a.models(&body))
+        Ok(adapters::dedupe(self.a.models(&body)))
     }
 
     /// Sends one chat request. Streamed text goes to `on_text`; Ok(None) means the user stopped it.
@@ -964,7 +999,7 @@ mod tests {
                 (
                     200,
                     "application/json",
-                    r#"{"data":[{"id":"m1"},{"id":"m2"}]}"#.into(),
+                    r#"{"data":[{"id":"m1"},{"id":"m2"},{"id":"m1","context_length":5}]}"#.into(),
                 )
             } else if req.contains("\"stream\":true") {
                 (200, "text/event-stream", OPENAI_SSE.into())
@@ -983,7 +1018,8 @@ mod tests {
         let models = Conn::new(&p, &s, 5, 0).models().await.unwrap();
         assert_eq!(
             models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
-            ["m1", "m2"]
+            ["m1", "m2"],
+            "a repeated id is listed once"
         );
         let steps = Conn::new(&p, &s, 5, 0).test("m1").await;
         let statuses: Vec<_> = steps.iter().map(|s| (s.id, s.status)).collect();
@@ -1000,6 +1036,75 @@ mod tests {
         );
         let steps = Conn::new(&p, &s, 5, 0).test("custom-model").await;
         assert_eq!(steps[3].status, "warn");
+    }
+
+    /// Two accounts of each new preset on their own mock paths: every request goes to the chosen
+    /// account's address with its own key and the exact model id, streamed in that service's format.
+    #[tokio::test]
+    async fn new_presets_route_each_account_to_its_own_server_and_key() {
+        const RESP_SSE: &str = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}
+
+data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}
+
+";
+        let (base, seen) = server(|req| {
+            if req.contains(" /xai") {
+                (200, "text/event-stream", RESP_SSE.into())
+            } else {
+                (200, "text/event-stream", OPENAI_SSE.into())
+            }
+        })
+        .await;
+        for (preset, path) in [
+            ("mistral", "chat/completions"),
+            ("xai", "responses"),
+            ("cerebras", "chat/completions"),
+        ] {
+            for acct in ["a", "b"] {
+                let mut p = crate::presets::preset(preset).unwrap();
+                p.id = format!("{preset}-{acct}");
+                p.base_url = format!("{base}/{preset}{acct}");
+                let key = format!("key-{preset}-{acct}");
+                let s = Secret {
+                    key: key.clone(),
+                    ..Default::default()
+                };
+                let msgs = [Message::user("hi")];
+                let sampling = Sampling::default();
+                let model = format!("{preset}/model-{acct}");
+                let req = ChatRequest {
+                    model: &model,
+                    system: "",
+                    messages: &msgs,
+                    sampling: &sampling,
+                    stream: true,
+                };
+                let (_k, mut rx) = oneshot::channel();
+                let r = Conn::new(&p, &s, 5, 0)
+                    .chat(&req, &|_| {}, &mut rx)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(r.text(), "Hi", "{preset} {acct} streams");
+                let last = seen.lock().unwrap().last().unwrap().clone();
+                assert!(
+                    last.starts_with(&format!("POST /{preset}{acct}/{path} ")),
+                    "{last}"
+                );
+                assert!(last
+                    .to_ascii_lowercase()
+                    .contains(&format!("authorization: bearer {key}")));
+                assert!(last.contains(&format!("\"model\":\"{model}\"")));
+            }
+        }
+        // No key ever reached another account's address.
+        for req in seen.lock().unwrap().iter() {
+            let path = req.split(' ').nth(1).unwrap();
+            let owner = path.split('/').nth(1).unwrap();
+            let (preset, acct) = owner.split_at(owner.len() - 1);
+            assert!(req.contains(&format!("key-{preset}-{acct}")));
+            assert_eq!(req.matches("key-").count(), 1, "{req}");
+        }
     }
 
     #[test]
@@ -1021,6 +1126,27 @@ mod tests {
         assert_ne!(destination(&p), before);
         p.proxy = "http://127.0.0.1:8080".into();
         assert!(destination(&p).ends_with("http://127.0.0.1:8080"));
+        let checked = destination(&p);
+        p.verify_tls = false;
+        assert_ne!(
+            destination(&p),
+            checked,
+            "turning TLS checks off rebinds the key"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_model_name_cannot_change_the_server() {
+        // Saved settings could put {model} in the host (a restored file, or one edited by hand).
+        let mut p = provider("", Protocol::Openai);
+        p.endpoint = "https://api.example.co{model}/chat".into();
+        let s = Secret {
+            key: "SECRET".into(),
+            ..Default::default()
+        };
+        let e = chat(&p, &s, false).await.unwrap_err();
+        assert!(e.contains("would change the server address"), "{e}");
+        assert!(!e.contains("SECRET"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -391,33 +391,142 @@ pub struct Pair {
     pub value: String,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Caps {
-    pub text: bool,
-    pub vision: bool,
-    pub image_input: bool,
-    pub tools: bool,
-    pub structured: bool,
-    pub reasoning: bool,
-    pub audio_input: bool,
-    pub audio_output: bool,
-    pub file_input: bool,
+/// Where a model fact came from. A fact that is not recorded at all is unknown.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    /// The account's own model list (provider discovery API).
+    Provider,
+    /// The provider's official documentation, as bundled with a preset.
+    Docs,
+    /// Set by the user for this account and model.
+    User,
+    /// Saved by a Lumen version that did not record sources.
+    Unrecorded,
 }
 
-impl Default for Caps {
-    fn default() -> Self {
-        Caps {
-            text: true,
-            vision: false,
-            image_input: false,
-            tools: false,
-            structured: false,
-            reasoning: false,
-            audio_input: false,
-            audio_output: false,
-            file_input: false,
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Fact {
+    pub value: bool,
+    pub source: Source,
+    /// Day the fact was read (YYYY-MM-DD), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checked: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Tokens {
+    #[ts(type = "number")]
+    pub value: u64,
+    pub source: Source,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checked: Option<String>,
+}
+
+/// What a model can do, for one account. `None` means unknown, never "no".
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Facts {
+    /// Tokens a request may hold: the input limit where the provider reports one (Anthropic,
+    /// Gemini), else the whole window (input + output).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context: Option<Tokens>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub streaming: Option<Fact>,
+    /// Function/tool calling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tools: Option<Fact>,
+    /// Images as input (not image generation).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_input: Option<Fact>,
+    /// Output constrained to a JSON schema (not plain JSON mode).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub structured: Option<Fact>,
+}
+
+/// Largest context a provider value may claim; anything outside 1..=this is treated as unknown.
+pub const MAX_CONTEXT: u64 = 100_000_000;
+
+impl Tokens {
+    /// A provider-reported count, or `None` when it is missing, zero, negative or absurd.
+    pub fn reported(v: &serde_json::Value) -> Option<Tokens> {
+        v.as_u64()
+            .filter(|n| (1..=MAX_CONTEXT).contains(n))
+            .map(|value| Tokens {
+                value,
+                source: Source::Provider,
+                checked: None,
+            })
+    }
+}
+
+impl Fact {
+    pub fn reported(value: bool) -> Option<Fact> {
+        Some(Fact {
+            value,
+            source: Source::Provider,
+            checked: None,
+        })
+    }
+}
+
+impl Facts {
+    /// The user's value where set, else the reported one.
+    pub fn context_with(&self, own: &Facts) -> Option<u64> {
+        own.context
+            .as_ref()
+            .or(self.context.as_ref())
+            .map(|t| t.value)
+    }
+
+    fn check(&self, user: bool) -> Result<(), String> {
+        let date = |c: &Option<String>| {
+            c.as_ref().is_none_or(|d| {
+                d.len() == 10
+                    && d.bytes().enumerate().all(|(i, b)| {
+                        if i == 4 || i == 7 {
+                            b == b'-'
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    })
+            })
+        };
+        let source = |s: Source| (s == Source::User) == user;
+        if let Some(t) = &self.context {
+            if !(1..=MAX_CONTEXT).contains(&t.value) {
+                return Err(format!(
+                    "Context must be between 1 and {MAX_CONTEXT} tokens."
+                ));
+            }
+            if !source(t.source) || !date(&t.checked) {
+                return Err("A model fact has the wrong source or date.".into());
+            }
         }
+        for f in [
+            &self.streaming,
+            &self.tools,
+            &self.image_input,
+            &self.structured,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !source(f.source) || !date(&f.checked) {
+                return Err("A model fact has the wrong source or date.".into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -427,12 +536,40 @@ pub struct ModelCfg {
     pub id: String,
     /// Display name; empty shows the id.
     pub alias: String,
-    /// Context window in tokens, when known.
+    /// What the provider's model list or documentation says, with the source of each fact.
+    pub facts: Facts,
+    /// The user's own values for this account and model. They win over `facts`, which they never
+    /// overwrite, so clearing one shows the reported value again.
+    pub own: Facts,
+    /// Context in the pre-provenance format. Kept so an older Lumen still reads it; written from
+    /// `facts`/`own` on save. Read back only for a model with no recorded context (a file from
+    /// before Stage D, or a model an older Lumen added); an older Lumen's edit to a model that
+    /// already has one is not picked up.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
+    #[ts(skip)]
     pub context: Option<u64>,
-    pub caps: Caps,
     pub params: Params,
+}
+
+impl ModelCfg {
+    /// The context Lumen uses for this model: the user's value, else the reported one.
+    pub fn context(&self) -> Option<u64> {
+        self.facts.context_with(&self.own)
+    }
+
+    /// Moves a context saved without a source into `facts` and mirrors the current value back.
+    fn fill_facts(&mut self) {
+        if let Some(n) = self.context.filter(|n| (1..=MAX_CONTEXT).contains(n)) {
+            if self.context().is_none() {
+                self.facts.context = Some(Tokens {
+                    value: n,
+                    source: Source::Unrecorded,
+                    checked: None,
+                });
+            }
+        }
+        self.context = self.context();
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -440,7 +577,12 @@ pub struct ModelCfg {
 #[ts(export)]
 pub struct Provider {
     pub id: String,
+    /// Stable service id: a preset id ("openai", "gemini", ...) or "custom". Accounts are grouped by it.
+    pub service: String,
+    /// The service's display name. For "custom" it also tells custom services apart.
     pub name: String,
+    /// The user's name for this account ("Work", "Personal"). Not unique and never derived from the key.
+    pub label: String,
     pub description: String,
     pub protocol: Protocol,
     pub enabled: bool,
@@ -465,7 +607,9 @@ impl Default for Provider {
     fn default() -> Self {
         Provider {
             id: String::new(),
+            service: String::new(),
             name: String::new(),
+            label: String::new(),
             description: String::new(),
             protocol: Protocol::Openai,
             enabled: true,
@@ -517,6 +661,10 @@ impl Provider {
     /// Cleans up harmless input and rejects settings that cannot work, with a message for the user.
     pub fn validate(&mut self) -> Result<(), String> {
         self.name = self.name.trim().to_string();
+        self.label = self.label.trim().to_string();
+        if self.label.chars().count() > 60 {
+            return Err("Keep the account name to 60 characters or fewer.".into());
+        }
         self.base_url = self.base_url.trim().trim_end_matches('/').to_string();
         self.endpoint = self.endpoint.trim().to_string();
         self.proxy = self.proxy.trim().to_string();
@@ -529,6 +677,17 @@ impl Provider {
         }
         if !self.endpoint.is_empty() && !valid_http_url(&self.endpoint.replace("{model}", "m")) {
             return Err("Endpoint URL must be a full http:// or https:// address.".into());
+        }
+        // {model} may only sit in the path: elsewhere a model name could change the server the key goes to.
+        let origin = |m: &str| {
+            reqwest::Url::parse(&self.endpoint.replace("{model}", m))
+                .map(|u| u.origin().ascii_serialization())
+                .ok()
+        };
+        if !self.endpoint.is_empty() && origin("m") != origin("x.evil@y.example") {
+            return Err(
+                "{model} can only appear in the endpoint's path, after the server address.".into(),
+            );
         }
         if self.base_url.is_empty()
             && self.endpoint.is_empty()
@@ -608,6 +767,11 @@ impl Provider {
             }
             ids.push(m.id.clone());
             m.params.validate().map_err(|e| format!("{}: {e}", m.id))?;
+            m.facts
+                .check(false)
+                .and(m.own.check(true))
+                .map_err(|e| format!("{}: {e}", m.id))?;
+            m.fill_facts();
         }
         if !self.default_model.is_empty() && !ids.contains(&self.default_model) {
             self.default_model = ids.first().cloned().unwrap_or_default();
@@ -669,6 +833,7 @@ impl Settings {
     /// value in a hand-edited file falls back to something safe instead of losing the file.
     pub fn normalize(&mut self) {
         self.version = SCHEMA_VERSION;
+        fill_accounts(&mut self.providers);
         let a = &mut self.appearance;
         a.font_size = a.font_size.clamp(12, 22);
         a.ui_scale = a.ui_scale.clamp(80, 150);
@@ -736,6 +901,38 @@ impl Settings {
         self.recent.retain(|x| x != &r);
         self.recent.insert(0, r);
         self.recent.truncate(8);
+    }
+}
+
+/// Gives accounts saved before schema 2 a service and a label. Only empty fields are filled, so it
+/// can run on every load. Ids, and with them the saved keys, are never touched.
+pub fn fill_accounts(providers: &mut [Provider]) {
+    for p in providers.iter_mut() {
+        p.models.iter_mut().for_each(ModelCfg::fill_facts);
+    }
+    for i in 0..providers.len() {
+        if providers[i].service.is_empty() {
+            providers[i].service = crate::presets::service_for(&providers[i]);
+        }
+        if providers[i].label.is_empty() {
+            let p = &providers[i];
+            let n = providers[..i].iter().filter(|q| same_service(q, p)).count();
+            providers[i].label = default_label(n);
+        }
+    }
+}
+
+/// Custom services are told apart by name; preset services by id.
+pub fn same_service(a: &Provider, b: &Provider) -> bool {
+    a.service == b.service && (a.service != "custom" || a.name.eq_ignore_ascii_case(&b.name))
+}
+
+/// Label for the (n+1)th account of a service.
+pub fn default_label(n: usize) -> String {
+    if n == 0 {
+        "Main".into()
+    } else {
+        format!("Account {}", n + 1)
     }
 }
 
@@ -935,5 +1132,187 @@ mod tests {
         }
         s.shortcuts.insert("send".into(), String::new());
         assert_eq!(s.shortcuts_effective()["send"], "");
+    }
+
+    #[test]
+    fn v1_providers_get_service_and_label_without_changing_ids() {
+        let v1 = json!({"version": 1, "providers": [
+            {"id": "pa", "name": "OpenAI", "protocol": "openai", "baseUrl": "https://api.openai.com/v1"},
+            {"id": "pb", "name": "OpenAI (Responses API)", "protocol": "responses", "baseUrl": "https://API.openai.com/v1/"},
+            {"id": "pc", "name": "Google Gemini", "protocol": "gemini", "baseUrl": "https://generativelanguage.googleapis.com/v1beta"},
+            {"id": "pd", "name": "My box", "protocol": "openai", "baseUrl": "http://10.0.0.5:9000/v1"},
+            {"id": "pe", "name": "Other box", "protocol": "openai", "baseUrl": "http://10.0.0.6:9000/v1"},
+            {"id": "pf", "name": "Named", "label": "Work", "service": "openai", "protocol": "openai", "baseUrl": "https://api.openai.com/v1"}
+        ]});
+        let mut s: Settings = serde_json::from_value(v1).unwrap();
+        s.normalize();
+        let got: Vec<_> = s
+            .providers
+            .iter()
+            .map(|p| (p.id.as_str(), p.service.as_str(), p.label.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("pa", "openai", "Main"),
+                ("pb", "openai", "Account 2"),
+                ("pc", "gemini", "Main"),
+                ("pd", "custom", "Main"),
+                ("pe", "custom", "Main"),
+                ("pf", "openai", "Work"),
+            ]
+        );
+        assert_eq!(s.version, SCHEMA_VERSION);
+        let once = s.clone();
+        s.normalize();
+        assert_eq!(s, once, "migration must be idempotent");
+        let back: Settings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn labels_are_trimmed_and_bounded_but_not_unique() {
+        let mut p = crate::presets::preset("openai").unwrap();
+        p.label = "  Work  ".into();
+        p.validate().unwrap();
+        assert_eq!(p.label, "Work");
+        p.label = "x".repeat(61);
+        assert!(p.validate().is_err());
+        let mut ps = vec![p.clone(), p.clone()];
+        ps[0].label = "Work".into();
+        ps[1].label = "Work".into();
+        fill_accounts(&mut ps);
+        assert_eq!(ps[0].label, ps[1].label);
+    }
+
+    #[test]
+    fn model_placeholder_only_in_the_endpoint_path() {
+        let mut p = crate::presets::preset("custom").unwrap();
+        p.name = "Box".into();
+        p.endpoint = "https://api.example.co{model}/chat".into();
+        assert!(p.validate().unwrap_err().contains("path"));
+        p.endpoint = "https://{model}@api.example.com/chat".into();
+        assert!(p.validate().is_err());
+        p.endpoint = "https://api.example.com/models/{model}:go".into();
+        p.validate().unwrap();
+    }
+
+    #[test]
+    fn model_facts_migrate_validate_and_stay_per_account() {
+        // A file from before Stage D: context without a source, and the old capability switches.
+        let old = json!({"version": 2, "providers": [
+            {"id": "a", "service": "openai", "name": "OpenAI", "label": "Main", "baseUrl": "https://api.openai.com/v1",
+             "models": [{"id": "gpt-x", "context": 128000, "caps": {"text": true, "vision": false, "tools": true}}]},
+            {"id": "b", "service": "openai", "name": "OpenAI", "label": "Work", "baseUrl": "https://api.openai.com/v1",
+             "models": [{"id": "gpt-x"}]},
+        ]});
+        let mut s: Settings = serde_json::from_value(old).unwrap();
+        s.normalize();
+        let a = &s.providers[0].models[0];
+        assert_eq!(
+            a.facts.context,
+            Some(Tokens {
+                value: 128000,
+                source: Source::Unrecorded,
+                checked: None
+            }),
+            "a saved context keeps its value and says its source was not recorded"
+        );
+        assert!(
+            a.facts.tools.is_none() && a.facts.image_input.is_none(),
+            "old switches were never evidence"
+        );
+        assert_eq!(
+            s.providers[1].models[0].facts,
+            Facts::default(),
+            "the same model id on another account shares nothing"
+        );
+        // Written back with the old field mirrored, so an older Lumen still reads the context.
+        let out = serde_json::to_value(&s).unwrap();
+        assert_eq!(out["providers"][0]["models"][0]["context"], 128000);
+        assert_eq!(
+            out["providers"][0]["models"][0]["facts"]["context"]["source"],
+            "unrecorded"
+        );
+        assert!(out["providers"][0]["models"][0].get("caps").is_none());
+        assert!(out["providers"][1]["models"][0].get("context").is_none());
+        // Loading again changes nothing (idempotent); an older Lumen changing the value is picked up.
+        let mut again: Settings = serde_json::from_value(out.clone()).unwrap();
+        again.normalize();
+        assert_eq!(serde_json::to_value(&again).unwrap(), out);
+        let mut edited = out.clone();
+        edited["providers"][0]["models"][0]["context"] = json!(64000);
+        edited["providers"][1]["models"][0]["context"] = json!(64000);
+        let mut e: Settings = serde_json::from_value(edited).unwrap();
+        e.normalize();
+        assert_eq!(
+            e.providers[0].models[0].context(),
+            Some(128000),
+            "recorded facts win"
+        );
+        assert_eq!(
+            e.providers[1].models[0]
+                .facts
+                .context
+                .as_ref()
+                .map(|t| (t.value, t.source)),
+            Some((64000, Source::Unrecorded)),
+            "a context an older Lumen added is kept"
+        );
+
+        // The user's value wins without overwriting the reported one; clearing it brings it back.
+        let user = |value| Tokens {
+            value,
+            source: Source::User,
+            checked: Some("2026-12-05".into()),
+        };
+        let mut p = s.providers[0].clone();
+        p.models[0].own.context = Some(user(32000));
+        p.validate().unwrap();
+        assert_eq!(
+            (p.models[0].context(), p.models[0].context),
+            (Some(32000), Some(32000))
+        );
+        assert_eq!(p.models[0].facts.context.as_ref().unwrap().value, 128000);
+        p.models[0].own.context = None;
+        p.validate().unwrap();
+        assert_eq!(p.models[0].context(), Some(128000));
+
+        // Sources must match where a fact is stored, and values must be sane.
+        let bad = |f: fn(&mut ModelCfg)| {
+            let mut q = s.providers[0].clone();
+            f(&mut q.models[0]);
+            q.validate().is_err()
+        };
+        assert!(bad(|m| m.own.context = Some(Tokens {
+            value: 5,
+            source: Source::Provider,
+            checked: None
+        })));
+        assert!(bad(|m| m.facts.tools = Some(Fact {
+            value: true,
+            source: Source::User,
+            checked: None
+        })));
+        assert!(bad(|m| m.own.context = Some(Tokens {
+            value: 0,
+            source: Source::User,
+            checked: None
+        })));
+        assert!(bad(|m| m.own.context = Some(Tokens {
+            value: MAX_CONTEXT + 1,
+            source: Source::User,
+            checked: None
+        })));
+        assert!(bad(|m| m.own.tools = Some(Fact {
+            value: true,
+            source: Source::User,
+            checked: Some("yesterday!".into())
+        })));
+        assert!(!bad(|m| m.own.tools = Some(Fact {
+            value: false,
+            source: Source::User,
+            checked: Some("2026-12-05".into())
+        })));
     }
 }

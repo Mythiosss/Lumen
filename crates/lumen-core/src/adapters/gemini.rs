@@ -2,7 +2,7 @@
 
 use super::{map_stop, merge_extra, Adapter, Decoder, ModelInfo, Supports};
 use crate::chat::{ChatRequest, Part, Protocol, Reply, Role};
-use crate::config::Provider;
+use crate::config::{Facts, Provider, Tokens};
 use serde_json::{json, Value};
 
 pub struct Gemini;
@@ -119,9 +119,13 @@ impl Adapter for Gemini {
             })
             .filter_map(|m| {
                 let id = model_path(m["name"].as_str()?).to_string();
+                // The model list reports only limits and methods, not tools or image input.
                 Some(ModelInfo {
                     name: m["displayName"].as_str().unwrap_or(&id).to_string(),
-                    context: m["inputTokenLimit"].as_u64(),
+                    facts: Facts {
+                        context: Tokens::reported(&m["inputTokenLimit"]),
+                        ..Default::default()
+                    },
                     id,
                 })
             })
@@ -255,13 +259,14 @@ mod tests {
             .decode_full(&json!({"choices": []}), &mut Reply::default())
             .is_err());
         let m = Gemini.models(&json!({"models": [{"name": "models/emb", "supportedGenerationMethods": ["embedContent"]}, {"name": "models/gem-x", "displayName": "Gem X", "inputTokenLimit": 1048576, "supportedGenerationMethods": ["generateContent"]}]}));
+        assert_eq!(m.len(), 1);
         assert_eq!(
-            m,
-            vec![ModelInfo {
-                id: "gem-x".into(),
-                name: "Gem X".into(),
-                context: Some(1048576)
-            }]
+            (
+                m[0].id.as_str(),
+                m[0].facts.context.as_ref().map(|t| t.value)
+            ),
+            ("gem-x", Some(1048576))
         );
+        assert!(m[0].facts.tools.is_none() && m[0].facts.image_input.is_none());
     }
 }

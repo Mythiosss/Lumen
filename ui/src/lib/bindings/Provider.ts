@@ -5,7 +5,19 @@ import type { Pair } from "./Pair";
 import type { Params } from "./Params";
 import type { Protocol } from "./Protocol";
 
-export type Provider = { id: string, name: string, description: string, protocol: Protocol, enabled: boolean, baseUrl: string, 
+export type Provider = { id: string, 
+/**
+ * Stable service id: a preset id ("openai", "gemini", ...) or "custom". Accounts are grouped by it.
+ */
+service: string, 
+/**
+ * The service's display name. For "custom" it also tells custom services apart.
+ */
+name: string, 
+/**
+ * The user's name for this account ("Work", "Personal"). Not unique and never derived from the key.
+ */
+label: string, description: string, protocol: Protocol, enabled: boolean, baseUrl: string, 
 /**
  * Full chat URL that replaces base URL + protocol path. `{model}` is replaced with the model id.
  */

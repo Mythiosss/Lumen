@@ -28,3 +28,9 @@ test('no model gives an empty label', () => {
   assert.equal(replyTag(null, providers), '');
   assert.equal(modelLabel({ provider: 'p1', model: '' }, providers).name, '');
 });
+
+test('names the account when one is set', () => {
+  const ps = [{ id: 'a', name: 'OpenAI', label: 'Work', enabled: true, models: [] }, { id: 'b', name: 'OpenAI', label: 'Home', enabled: false, models: [] }];
+  assert.equal(modelLabel({ provider: 'a', model: 'm' }, ps).note, 'OpenAI · Work');
+  assert.equal(modelLabel({ provider: 'b', model: 'm' }, ps).note, 'OpenAI · Home is turned off');
+});

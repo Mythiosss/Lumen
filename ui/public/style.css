@@ -50,7 +50,7 @@ textarea, input { caret-color: var(--text); }
 .sidebar { width: 272px; flex-shrink: 0; display: flex; flex-direction: column; padding: 0 8px 8px;
   background: var(--side); border-right: 1px solid var(--line); transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); overflow: hidden; }
 .side-top { height: var(--head); display: flex; align-items: center; gap: 6px; padding-left: 2px; }
-.wordmark { font: 600 16px/1 var(--sans); letter-spacing: -0.03em; }
+.wordmark { height: 12px; width: auto; fill: currentColor; }
 .nav-row { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 9px; border-radius: 8px; color: var(--text); text-align: left; white-space: nowrap; }
 .nav-row:hover { background: var(--hover); }
 .nav-row.new { margin-top: 6px; font-weight: 600; }
@@ -114,11 +114,11 @@ main.empty { justify-content: center; }
 main.empty .chat-head { position: absolute; inset: 0 0 auto; }
 main.empty .scroll { flex: 0 0 auto; overflow: visible; }
 main.empty .hero { display: flex; align-items: center; justify-content: center; gap: 14px; margin: -6vh 0 28px; }
-.mark { width: 30px; height: 30px; color: var(--text); fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.mark { width: 36px; height: 36px; color: var(--text); }
 .hero h1 { margin: 0; font: 600 clamp(26px, 3.2vw, 32px)/1.15 var(--sans); letter-spacing: -0.035em; }
 
 .thread { max-width: 768px; margin: 0 auto; padding: 20px 28px 32px; display: flex; flex-direction: column; }
-.turn.user { align-self: flex-start; max-width: 88%; margin-top: 30px; padding: 9px 15px; border-radius: 14px;
+.turn.user { align-self: flex-end; max-width: 80%; margin-top: 30px; padding: 9px 15px; border-radius: 14px;
   background: var(--bubble); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .turn.user:first-child { margin-top: 0; }
 .turn.assistant { margin-top: 18px; }
@@ -155,9 +155,8 @@ main.empty .hero { display: flex; align-items: center; justify-content: center; 
 .copy-msg.done .i, .copy-code.done .i { color: var(--text); }
 .model-tag { margin-left: 8px; font: 12px var(--mono); }
 
-.loader { display: block; width: 22px; height: 22px; margin-top: 8px; color: var(--text); fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
-.loader { animation: orbit 1.6s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
-@keyframes orbit { to { transform: rotate(360deg); } }
+.loader { display: block; width: 22px; height: 22px; margin-top: 8px; color: var(--text); animation: lumen-pulse 1.4s ease-in-out infinite; }
+@keyframes lumen-pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .loader { animation: none; } .sidebar { transition: none; } }
 
 /* Composer */
@@ -217,9 +216,13 @@ dialog .error { margin: 0 0 16px; }
 .actions button:hover { background: var(--hover); }
 .actions .primary { background: var(--text); border-color: var(--text); color: var(--bg); }
 .actions .primary:hover { background: var(--text); opacity: 0.88; }
-.actions .danger-btn { background: var(--danger); border-color: var(--danger); color: #fff; }
-:root[data-theme="dark"] .actions .danger-btn { color: #0a0a0a; }
-.actions .danger-btn:hover { background: var(--danger); opacity: 0.88; }
+/* Destructive action: outlined until hovered, then filled. Text on the fill keeps 4.5:1 contrast in each theme. */
+.actions .danger-btn { background: transparent; border-color: var(--danger); color: var(--danger); transition: background-color 0.15s ease, color 0.15s ease, transform 0.08s ease; }
+.actions .danger-btn:hover:not(:disabled) { background: var(--danger); color: #fff; }
+:root[data-theme="dark"] .actions .danger-btn:hover:not(:disabled) { color: #0a0a0a; }
+.actions .danger-btn:active:not(:disabled) { transform: scale(0.98); }
+.actions .danger-btn:disabled { background: transparent; }
+@media (prefers-reduced-motion: reduce) { .actions .danger-btn { transition: none; } .actions .danger-btn:active:not(:disabled) { transform: none; } }
 
 @media (max-width: 700px) {
   .thread, .dock { padding-left: 16px; padding-right: 16px; }
@@ -232,3 +235,29 @@ dialog .error { margin: 0 0 16px; }
 .win-ctrl button:hover { background: var(--hover); color: var(--text); }
 .win-ctrl #win-close:hover { background: #e81123; color: #fff; }
 .win-ctrl .i { width: 15px; height: 15px; stroke-width: 1.3; }
+
+/* Model picker: services, then accounts when a service has several, then models. */
+.model-btn #model-name { display: flex; min-width: 0; max-width: 300px; }
+.model-btn .mn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-btn .ma { flex-shrink: 0; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: var(--sans); }
+.model-btn .ma::before { content: "·"; padding: 0 5px; }
+.model-menu { width: 320px; max-height: min(460px, calc(100vh - 140px)); display: none; flex-direction: column; padding: 0; }
+.model-menu:popover-open { display: flex; }
+.mp-search { margin: 6px 6px 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 13px; outline: none; }
+.mp-search:focus { border-color: var(--line-strong); }
+.mp-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 5px; }
+.mp-h { display: block; padding: 12px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text); }
+.mp-list > .mp-h:first-child { padding-top: 4px; }
+.mp-acct { display: block; padding: 6px 10px 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-menu .mp-row { padding: 6px 10px; }
+.mp-row .m-name { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-row .m-desc:empty { display: none; }
+.mp-row .m-text { min-width: 0; }
+.mp-row.warn .m-desc { color: var(--danger-text); }
+.mp-detail { padding: 8px 15px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.45; color: var(--muted); }
+.mp-detail[hidden] { display: none; }
+.mp-detail .mp-dv { display: block; color: var(--text); }
+.mp-detail .mp-ds { display: block; }
+.mp-empty { display: block; padding: 14px 10px; font-size: 13px; color: var(--muted); }
+.model-menu .mp-manage { width: auto; margin: 0; padding: 9px 15px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; font-size: 12.5px; color: var(--muted); }
+.model-menu .mp-manage:hover, .model-menu .mp-manage:focus-visible { color: var(--text); }
