@@ -154,7 +154,8 @@ try {
     await until(`document.readyState === 'complete' && !!window.lumenSettings && ${DLG}?.open`, 20000);
     assert.strictEqual(await js(`getComputedStyle(document.body).fontFamily.includes('Geist')`), true);
     assert.strictEqual(await js(`document.querySelector('.s-head h3').textContent`), 'Connections');
-    assert.match(await js(`document.querySelector('.s-body').textContent`), /No connections yet/);
+    // The dialog opens before settings finish loading ("Loading settings…"), so wait for the list.
+    await until(`document.querySelector('.s-body')?.textContent.includes('No connections yet')`, 5000);
     await shot('e2e-settings-empty.png');
   });
 
@@ -761,8 +762,11 @@ try {
     assert.match(said, /Not known: tools, JSON schema, streaming\./);
     assert.match(said, /The account's model list, \d{4}-\d{2}-\d{2}: context, images\./);
     assert.match(await js(`${rowOf('Main', 'mistral-test')}.getAttribute('aria-description')`), /Set by you: context\./);
+    // focus() fires focusin only while the page has focus; the test window may not be in front, so emulate it.
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await js(`(${rowOf('Work', 'mistral-test')}.focus(), 1)`);
     assert.match(await js(`document.querySelector('.mp-detail:not([hidden])').textContent`), /Context: 32,768 tokens/);
+    await cdp('Emulation.setFocusEmulationEnabled', { enabled: false });
     await js(`(document.getElementById('model-menu').hidePopover(), 1)`);
     assert.strictEqual(calls.length, before, 'still no request');
 
