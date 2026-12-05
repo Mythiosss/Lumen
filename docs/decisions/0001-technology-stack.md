@@ -227,3 +227,5 @@ This is a single-author review written from several viewpoints. No separate revi
 - Honest scope: 4 protocols, Windows tested, other OSes pending. Each is stated in the app and the README.
 
 **Phase 1 note:** the app crate's package name is still `lumen`, so the executable and installers keep their names. Build output is in `target/` at the repository root.
+
+**Phase 2 note:** Vite builds two pages from `ui/`: `index.html` (the app) and `confirm.html` (the confirmation window). Destructive actions are confirmed in that separate Rust-owned webview instead of a native OS dialog, so the dialog matches Lumen's design while page script still cannot answer it. See docs/security.md, "Confirmation window". TypeScript types come from Rust through `ts-rs` (`cargo test` writes them to `ui/src/lib/bindings/`). `tauri-specta` is still not used.

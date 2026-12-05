@@ -16,27 +16,36 @@ A phase is done only when all of these hold. The next phase does not start until
 
 ## How to run the checks (Windows)
 
-From the repository root (a Cargo workspace: `crates/lumen-core` and the app in `src-tauri`):
+From the repository root (a Cargo workspace: `crates/lumen-core` and the app in `src-tauri`; the UI is Svelte 5 + TypeScript + Vite in `ui/`):
 
 ```powershell
+npm install
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace                           # also writes the TS bindings to ui/src/lib/bindings/
+git status --short ui/src/lib/bindings           # must print nothing: committed bindings match Rust
 cargo tree -p lumen-core | Select-String tauri   # must print nothing
+npm run check                                    # svelte-check, warnings are errors
+npm run test:ui                                  # UI unit tests (node --test)
+npm run build                                    # Windows release: Vite build, then tauri build
 ```
 
-End-to-end test. It needs a debug build with the WebView2 DevTools port turned on. **Never ship this build.**
+End-to-end tests. They need a debug build with the WebView2 DevTools port turned on and the UI embedded. **Never ship this build.**
 
 ```powershell
+npm run build:ui
 $env:TAURI_CONFIG = '{"app":{"windows":[{"title":"Lumen","width":1200,"height":800,"minWidth":640,"minHeight":480,"decorations":false,"visible":false,"label":"main","additionalBrowserArgs":"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9223"}]}}'
-cargo build -p lumen
+cargo build -p lumen --features tauri/custom-protocol   # without the feature, a debug build loads the Vite dev server
 Remove-Item Env:TAURI_CONFIG
-node e2e/run.mjs target/debug/lumen.exe
+node e2e/run.mjs target/debug/lumen.exe [screenshot folder]
+node e2e/dialog.mjs target/debug/lumen.exe [screenshot folder]
 ```
 
-The test refuses to run if Lumen settings already exist in `%APPDATA%\app.lumen.desktop`. At the end it deletes its data and removes only the credential entries its own run created, and it fails if any were left. The mock providers can also run on their own for manual testing: `node e2e/mock.mjs 8787` prints the base URLs and test keys.
+- `run.mjs` drives the app through DevTools with real key events (CDP input). It answers confirmations with the debug-only `LUMEN_E2E_CONFIRM=yes` switch.
+- `dialog.mjs` runs without that switch. It answers Lumen's confirmation window with **OS-level key presses** (PowerShell `SendKeys`), so do not use the keyboard or mouse while it runs. It also drives the system file picker for the restore check.
+- Both refuse to run if Lumen settings already exist in `%APPDATA%pp.lumen.desktop`. At the end they delete their data and remove only the credential entries their own run created, and they fail if any were left. The mock providers can also run on their own for manual testing: `node e2e/mock.mjs 8787` prints the base URLs and test keys.
 
-The `cmdkey /list` output is garbled in Git Bash. Check credential entries from PowerShell.
+The `cmdkey /list` output is garbled in Git Bash (a `grep` there finds nothing even when entries exist). Check credential entries from PowerShell.
 
 ## Benchmarks
 
@@ -44,7 +53,7 @@ No numbers are recorded until they are measured on real builds. Every benchmark 
 
 | Benchmark | Procedure | Baseline |
 |---|---|---|
-| Install size | Size of the NSIS installer and of the installed `lumen.exe` | Windows x64, phase 0: installer 3.37 MiB, exe 13.1 MiB. Phase 1: installer 3.45 MiB, MSI 4.84 MiB, exe 13.5 MiB (14,121,984 bytes) |
+| Install size | Size of the NSIS installer and of the installed `lumen.exe` | Windows x64, phase 0: installer 3.37 MiB, exe 13.1 MiB. Phase 1: installer 3.45 MiB, MSI 4.84 MiB, exe 13.5 MiB (14,121,984 bytes). Phase 2: installer 3.54 MiB, MSI 4.94 MiB, exe 13.7 MiB (14,386,176 bytes) |
 | Startup | Time from process start to the first `bootstrap` result, logged by the app behind a `LUMEN_BENCH` flag (to add) | not measured yet |
 | Idle memory | Sum of private working set across `lumen.exe` and its WebView2 processes, 30 s after start with an empty profile and with the 1,000-chat fixture | not measured yet |
 | Long conversation load | Time to open a 2,000-message chat (fixture): `openChat` start to the last turn rendered | not measured yet |
@@ -87,7 +96,7 @@ Requirements and known differences (from the docs of each dependency; **none of 
   - Linux: AppImage needs FUSE on some distributions.
 - **Known limitations:**
   - The tray depends on the Linux desktop environment.
-  - Native dialogs look different on each OS.
+  - Confirmations use Lumen's own window on every OS; the file pickers are the system's and look different on each OS. The confirmation window is tested on Windows only.
   - `close to tray` on macOS behaves like a menu-bar app.
 
 ## Phase reports
@@ -237,3 +246,62 @@ Size: core and shell together 5,992 lines of Rust. The shell is 971 of those (`c
 | Not yet verified | macOS and Linux (not built), the OpenAI Responses protocol end to end, a real process kill during a data migration, startup, memory and streaming benchmarks (only install size is measured), an independent security review, Unix file modes |
 
 **Gate:** passed for the Phase 1 scope on Windows (same tests plus 3, core builds without Tauri, e2e and release build pass). The cross-platform and independent-review items above stay open and are not claimed.
+
+### Phase 2: Settings center, typed bindings, Lumen confirmation window (2026-12-05)
+
+**What changed**
+
+| Item | Change |
+|---|---|
+| UI build | Vite 8 + Svelte 5 + TypeScript 5.9. Two pages: `ui/index.html` (app) and `ui/confirm.html` (confirmation window). Static files moved to `ui/public/`. The chat view (`ui/src/chat/`) is still plain JS, now loaded as ES modules. |
+| Typed bindings | `ts-rs` on the settings, provider, step, log and response types. `cargo test` writes them to `ui/src/lib/bindings/`. New typed responses in `lumen-core/src/api.rs` (`SettingsView`, `Bootstrap`, `ProviderSaved`, `ProvidersChanged`, `DataInfo`, `About`, `ConfirmRequest`). Credentials reach the UI only as `CredentialState {hasKey, headers (names), needsReentry}`. |
+| Settings center | 11 sections in `ui/src/settings/`: General, Appearance, Shortcuts, Providers & API, Models, AI Behavior, Instructions & Prompts, Tools & Integrations, Data & Storage, Privacy & Security, About Lumen. Auto-save through one `save()` with Saving/Saved/error states; Rust validates every change. |
+| Providers & API | List with status (Ready, No key, Enter key again, Off), presets, editor with custom endpoint, auth header/prefix/query parameter, secret headers, query parameters, proxy, TLS check, connection test steps, duplicate, delete. Model discovery and per-model names live in Models. |
+| Settings entry point | The bottom-left sidebar button is now a gear plus "Settings" (it showed a key and "Providers"). It opens Settings on General, like Ctrl+,. When no provider is ready it notes "Add a provider" (a dot when the sidebar is collapsed). |
+| Confirmations | Every destructive action is confirmed in Lumen's confirmation window (`src-tauri/src/confirm.rs`, `ui/src/lib/ConfirmDialog.svelte`) instead of a native OS dialog. Delete chat, delete old chats (shorter retention) and quit-during-a-reply now go through Rust too; the chat page's own `#confirm` dialog is gone. Settings-only resets use the same component in the page. Security design in security.md. |
+| Removed settings | `density`, `motion`, `sidebarWidth`, model `favorite`: stored but never implemented. |
+| Not exposed in the UI (deferred) | top_p, frequency/presence penalties, extra JSON body, HTTP method, provider description, per-provider and per-model parameter overrides, model capability flags, editable starter templates, settings search. The backend keeps the fields that already existed. |
+
+**Phase 1 issues fixed**
+
+| Issue | Fix | Test |
+|---|---|---|
+| Destructive dialogs focused the destructive button, so Enter confirmed | Confirmation window with Cancel focused. Along the way, an interim fix that swapped the native dialog's buttons was found by the real-dialog test to make **Escape confirm** (the dialog plugin reports Escape as the second button's label). It was never committed. | `e2e/dialog.mjs`: Enter and Escape cancel, Tab then Enter confirms, on 7 of the 8 flows (not quit), with OS key presses |
+| Blank model dropdown | Root cause: the screenshot tool hides windows of processes it was not granted, and the open `<select>` list is drawn by `msedgewebview2.exe`. With that process allowed, the list showed. Option colors are now set explicitly. | e2e contrast check of every option in light and dark themes |
+| Deleted provider left a raw model ID | `modelLabel()` explains "provider removed" or "is turned off"; sending is blocked with an explanation | `ui/src/lib/models.test.ts`, e2e regression check |
+
+**Tests and results** (Windows 11 x64)
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | pass |
+| `cargo test --workspace` | **63 passed**, 0 failed (60 core, 3 app: the confirmation rules) |
+| `npm run check` (svelte-check, warnings fail) | 0 errors, 0 warnings, 142 files |
+| `npm run test:ui` | 8 passed (shortcuts, model labels) |
+| `npm run build:ui` | pass |
+| `e2e/run.mjs`, debug build | **31 checks, exit 0**, after the last Rust change. The 29 earlier checks plus: the Settings button (keyboard, collapsed sidebar), and the in-app confirmation dialog (focus, Enter, Escape, Tab). |
+| `e2e/dialog.mjs`, debug build, no confirm bypass | **10 checks, exit 0**: the chat page cannot answer, read or forge a confirmation and its window is disabled meanwhile; Enter/Escape/Tab on the real window; light and dark rendering; fits 480×360; working and error states with the data unchanged; repeated and replayed answers refused; delete chat, restore backup (through the system file picker), shorter retention, remove keys, delete provider, delete all data. No data or credential entries left. |
+| `npm run build` (release, from the committed code) | pass: NSIS 3.54 MiB, MSI 4.94 MiB, `lumen.exe` 14,386,176 bytes. The binary contains the `confirm.html` page. Not launched by hand. |
+
+**Found and fixed during this phase**
+
+- A failed or interrupted dialog-test run left test keys in Windows Credential Manager (5 entries, each verified to hold only the test key `sk-oa-111` before removal). The test now removes its own entries even when it fails. An earlier "0 entries" check had been run in Git Bash, where `cmdkey` output cannot be searched.
+- A shortcut typed in lower case (`mod+n`) was rejected as "would get in the way of typing"; the modifier check is now case-insensitive.
+- The file picker for restore and import now has its own title ("Choose a Lumen backup", "Import chats").
+
+**Not verified**
+
+- Quit-while-a-reply-is-streaming confirmation: implemented through the same window, not exercised by a test.
+- A person has not used the new dialogs or Settings by hand. Screens were checked from automated screenshots and real screen captures.
+- macOS and Linux: not built. The confirmation window uses a transparent owned window, which may behave differently there.
+- The release build was built but not launched by hand in this phase.
+
+**Status**
+
+| | |
+|---|---|
+| Implemented | Everything in the tables above |
+| Tested (automated) | Rust (63), svelte-check, UI unit tests (8), e2e (31), confirmation window e2e with OS key presses (10), release build |
+| Manually verified | None by a person. Claude inspected screenshots of Settings, the sidebar and the confirmation dialog in both themes. |
+| Not yet verified | Items in "Not verified", plus the open items from Phase 1 (independent security review, single-instance guard, benchmarks) |

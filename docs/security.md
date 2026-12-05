@@ -3,6 +3,7 @@
 - Date: 2026-12-05
 - Reviewer: the same AI agent that wrote the code. **This is not an independent audit.** An independent review is still needed before a public release.
 - Scope: `src-tauri/src/*`, `tauri.conf.json`, `capabilities/default.json`, `Cargo.lock`. The UI was reviewed only for how it receives data, since it is being rewritten in phase 0.
+- Updated in phase 2 (2026-12-05) for the confirmation window, by the same agent: still not independent.
 
 ## Assets
 
@@ -36,7 +37,7 @@ The design assumption is that **the webview can be compromised**. A model can re
 |---|---|---|---|---|
 | 1 | IPC responses | Key values reach UI state | `credentials()` returns only `hasKey`, the header **names** and `needsReentry`. `Provider` stores header names only. `SecretInput` is accepted as input and never serialized back. | Implemented. Checked by code review. |
 | 2 | IPC: `provider_save`, `models_fetch`, `provider_test`, `data_restore` | A compromised UI or a crafted backup points a provider at an attacker's server; the saved key would be sent there | **Keys are bound to the address they were saved for** (`net::destination`: origin of the base URL, origin of the endpoint, and the proxy). A changed address drops the saved values and requires the key to be typed again. `chat_send` refuses a key whose address no longer matches. | Implemented. Unit-tested (`saved_values_are_never_carried_to_a_new_address`, `destination_covers_base_endpoint_and_proxy`). |
-| 3 | Destructive IPC: `provider_delete`, `credentials_clear`, `data_clear_history`, `data_delete_all`, `data_restore` | A compromised UI wipes data or keys | Each asks in a **native OS dialog**, which page script cannot click. Debug builds accept `LUMEN_E2E_CONFIRM=yes` for automated tests; release builds ignore it. | Implemented. Not yet exercised end to end. |
+| 3 | Destructive IPC: `chat_delete`, `provider_delete`, `credentials_clear`, `data_clear_history`, `data_delete_all`, `data_restore`, `settings_update` when a shorter retention would delete chats, and quitting during a reply | A compromised UI wipes data or keys | Rust asks in **Lumen's confirmation window** (`src-tauri/src/confirm.rs`), a separate webview the chat page cannot reach. See [Confirmation window](#confirmation-window-phase-2). Debug builds accept `LUMEN_E2E_CONFIRM=yes` for automated tests; release builds ignore it. | Implemented. Unit-tested (`confirm::tests`) and exercised end to end against the real window (`e2e/dialog.mjs`, 10 checks). |
 | 4 | Model output rendered as HTML | Script injection; tracking images that leak chat content (prompt-injection exfiltration) | DOMPurify sanitizes all markdown. CSP is `default-src 'self'` with no inline script. **`img-src` no longer allows `https:`**, so remote images cannot load. | CSP changed. Image-to-link handling lands with the phase 0 UI. |
 | 5 | Links in model output | Navigating the app window to a remote page | Remote pages get no IPC: Tauri grants capabilities only to the app's own origin. Links open in the system browser through the opener plugin. | Tauri default. To verify in phase 0 e2e. |
 | 6 | Error messages and the network log | Keys echoed back by servers, or keys in query strings | Every provider error goes through `Conn::err` → `redact()`, which removes the saved values and any `key=`, `token=`, `api_key=`, `access_token=` or `apikey=` value. The network log stores `public_url` (no query string, no user info) and fixed error words. | Implemented. Unit-tested (`invalid_key_gives_clear_redacted_error`, `redaction_removes_known_secrets_and_query_keys`, `public_url_strips_query_and_credentials`). |
@@ -72,6 +73,32 @@ The design assumption is that **the webview can be compromised**. A model can re
 
 | Finding | Status |
 |---|---|
-| Some native confirmation dialogs focus the destructive button, so Enter confirms (Delete provider, Remove keys, Replace) | Open. Found while the dialogs were exercised with computer use (Cancel and Accept, every destructive command). |
+| Some native confirmation dialogs focus the destructive button, so Enter confirms (Delete provider, Remove keys, Replace) | Fixed in phase 2: the native dialogs were replaced by Lumen's confirmation window, where Cancel is focused. Enter and Escape cancel, checked with OS key presses on the real window (`e2e/dialog.mjs`). |
 | A failed e2e run left 3 test keys in Windows Credential Manager | Fixed in the test: it now removes only the entries its own run created and fails if any remain. The 3 entries were removed. |
 | No single-instance guard: two processes can write the same data files | Open, planned for phase 3 |
+
+## Confirmation window (phase 2)
+
+Phase 2 replaced the native OS dialogs with Lumen's own confirmation dialog. The native dialogs were a security boundary: page script cannot click them. A dialog drawn inside the chat page would not be one, because any script running in that page could answer it. So the new dialog does not run in the chat page.
+
+**Design.** When a destructive command needs a yes, Rust creates a separate webview window labelled `confirm`. It is borderless and transparent, covers the window that asked, and loads `confirm.html`: a small page with no chat, markdown or model content. The page reads the request with `confirm_request` and answers with `confirm_answer`.
+
+| Property | How it holds | Evidence |
+|---|---|---|
+| The chat page cannot answer, read or forge a confirmation | `confirm_request` and `confirm_answer` reject every caller whose window label is not `confirm`. Tauri gives each command the real calling window, so the page cannot fake it. | Unit test `only_the_confirm_window_may_answer`. e2e: the chat page calling `confirm_answer` with the real id is refused. |
+| The chat page cannot open a look-alike window | The page's capability (`core:default` plus window controls) does not allow creating windows or webviews. | e2e: `new WebviewWindow(...)` from the chat page fails with a permission error. |
+| The text shown comes from Rust | Titles, messages and labels are built in Rust from stored data (for example, the chat title is looked up by id). The page passes only ids. | Code review |
+| Cancel is the default | Cancel is focused when the dialog opens. Enter on it cancels, Escape cancels, Tab moves to the action. | e2e with OS-level key presses (SendKeys) on every flow except quit-during-a-reply |
+| No double or replayed answers | Each request has a one-time id. A second "yes" while the action runs is refused, and an old id is refused later. Only one confirmation can be open at a time. | Unit tests `yes_runs_once_and_reports_the_result`, `no_and_stale_answers_never_run_the_action`. e2e: two simultaneous answers and a replayed id are refused. |
+| Cancelling changes nothing | The action runs only after an explicit yes. Cancel, Escape and closing the window (including Alt+F4) are all a no. | e2e: data checked after each Escape and Enter |
+| The app cannot be used behind the dialog | The asking window is disabled until the confirmation closes. | e2e: `isEnabled()` is false while it is open and true afterwards |
+| Failure is visible, and data stays consistent | The dialog stays open with a working state until Rust reports the result. On an error it shows the message and a Close button. Clear history restores its in-memory chats if saving fails. | e2e: a read-only chats file makes Clear history fail; the error is shown and the chat survives |
+
+**Residual differences from the native dialog.** These are judged acceptable, but they are differences:
+
+- The confirmation page is Lumen's own HTML and script, so a bug in it would matter in a way a bug in the OS dialog would not. It is kept small (one Svelte component), loads no remote or model content, and sits under the same CSP.
+- The dialog itself is not a secure desktop. Another program running as the same user can send it keystrokes, as it could to the native dialog. The OS dialog gave no stronger guarantee here.
+- The dialog window is placed over the asking window when it opens and does not follow it afterwards. The asking window is disabled, so it cannot be dragged from inside Lumen, but Windows shortcuts such as Win+Arrow can still move it.
+- The system file pickers for import, restore and export stay native. They are not confirmations, and the picker is the normal OS control for choosing a file.
+
+**In-page confirmations kept.** Settings-only actions (resetting a section, deleting a role) use the same dialog component, but inside the page, because the page can change those settings directly anyway. Anything that deletes chats, keys or files is confirmed by Rust in the confirmation window.
