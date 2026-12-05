@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>Lumen</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <svg class="sprite" aria-hidden="true">
@@ -11,7 +11,7 @@
     <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M18.4 3.6a2 2 0 0 1 2.9 2.9L12.5 15.3 9 16l.7-3.5z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
-    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.9 12.1 8.6-8.6M16.5 6.5l2.5 2.5M14.5 8.5l1.8 1.8"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
@@ -45,9 +45,8 @@
     </label>
     <div class="label txt" id="recents-label">Recents</div>
     <ul id="chats" class="chats txt" aria-labelledby="recents-label"></ul>
-    <button id="open-settings" class="profile" title="Settings">
-      <span class="avatar"><svg class="i"><use href="#i-key"/></svg></span>
-      <span class="who txt"><span class="who-name">Providers</span><span id="key-state" class="who-sub">Not set</span></span>
+    <button id="open-settings" class="nav-row settings-row" title="Settings (Ctrl+,)" aria-describedby="key-state">
+      <svg class="i"><use href="#i-settings"/></svg><span class="txt">Settings</span><span id="key-state" class="row-note txt"></span>
     </button>
   </nav>
 
@@ -100,54 +99,10 @@
     </div>
   </main>
 
-  <dialog id="settings" aria-labelledby="settings-title">
-    <form id="settings-form" novalidate>
-      <div class="dialog-head">
-        <h2 id="settings-title">Settings</h2>
-        <button type="button" id="settings-close" class="icon-btn" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
-      </div>
-      <label>Provider
-        <select id="prov-select"></select>
-      </label>
-      <label>Name
-        <input id="prov-name" autocomplete="off">
-      </label>
-      <label>Base URL <small>(optional for official APIs; set it for a proxy, gateway or local server)</small>
-        <input id="base-url" type="url" autocomplete="off">
-      </label>
-      <label>API key
-        <input id="api-key" type="password" autocomplete="off">
-        <small id="key-status"></small>
-      </label>
-      <label>Model ID
-        <input id="prov-model" list="prov-models" autocomplete="off" spellcheck="false">
-        <datalist id="prov-models"></datalist>
-      </label>
-      <label>System prompt <small>(optional, applies to every chat)</small>
-        <textarea id="system" rows="3"></textarea>
-      </label>
-      <div id="settings-error" class="error" role="alert" hidden></div>
-      <div class="actions">
-        <button type="button" id="prov-delete" class="push-left danger-link">Delete provider</button>
-        <button type="button" id="settings-cancel">Cancel</button>
-        <button type="submit" id="settings-save" class="primary">Save</button>
-      </div>
-    </form>
-  </dialog>
+  <div id="settings-root"></div>
 
-  <dialog id="confirm" aria-labelledby="confirm-title">
-    <form method="dialog">
-      <h2 id="confirm-title"></h2>
-      <p id="confirm-text"></p>
-      <div class="actions">
-        <button value="cancel" autofocus>Cancel</button>
-        <button value="ok" id="confirm-ok" class="danger-btn"></button>
-      </div>
-    </form>
-  </dialog>
-  <script src="vendor/marked.umd.js"></script>
-  <script src="vendor/purify.js"></script>
-  <script src="api.js"></script>
-  <script src="renderer.js"></script>
+  <script src="/vendor/marked.umd.js"></script>
+  <script src="/vendor/purify.js"></script>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

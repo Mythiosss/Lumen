@@ -1,13 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod confirm;
 
 use commands::AppState;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const TRAY: &str = "lumen-tray";
 
@@ -82,6 +83,7 @@ fn main() {
             }
             lumen_core::net::set_logging(store.settings.privacy.network_log);
             let general = store.settings.general.clone();
+            app.manage(confirm::Confirms::default());
             app.manage(AppState {
                 store: Mutex::new(store),
                 running: Mutex::new(HashMap::new()),
@@ -98,13 +100,24 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            let app = window.app_handle();
+            if window.label() == confirm::LABEL {
+                match event {
+                    // Closing the confirmation (Alt+F4) cancels it, except while its action is running.
+                    WindowEvent::CloseRequested { api, .. } if confirm::busy(app) => {
+                        api.prevent_close()
+                    }
+                    WindowEvent::Destroyed => confirm::closed(app),
+                    _ => {}
+                }
+                return;
+            }
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
             };
             if window.label() != "main" {
                 return;
             }
-            let app = window.app_handle();
             let state = app.state::<AppState>();
             let general = state.store.lock().unwrap().settings.general.clone();
             if general.close_to_tray {
@@ -112,7 +125,9 @@ fn main() {
                 let _ = window.hide();
             } else if general.confirm_exit && !state.running.lock().unwrap().is_empty() {
                 api.prevent_close();
-                let _ = app.emit_to("main", "app:confirm-quit", ());
+                if let Some(w) = app.get_webview_window("main") {
+                    tauri::async_runtime::spawn(commands::confirm_quit(app.clone(), w));
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -143,7 +158,8 @@ fn main() {
             commands::netlog_clear,
             commands::about,
             commands::window_new,
-            commands::app_quit,
+            confirm::confirm_request,
+            confirm::confirm_answer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lumen");

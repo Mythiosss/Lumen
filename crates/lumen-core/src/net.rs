@@ -18,14 +18,17 @@ use tokio::sync::oneshot;
 
 /* Network log: method, address without query string, status and timing only. */
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, ts_rs::TS, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct LogEntry {
+    #[ts(type = "number")]
     pub time: u64,
     pub provider: String,
     pub method: String,
     pub url: String,
     pub status: Option<u16>,
+    #[ts(type = "number")]
     pub ms: u64,
     pub error: Option<String>,
 }
@@ -111,17 +114,23 @@ fn join(prefix: &str, key: &str) -> String {
 
 const RETRY_STATUS: [u16; 6] = [429, 500, 502, 503, 504, 529];
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, ts_rs::TS, Debug)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct Step {
+    #[ts(type = "\"config\" | \"reach\" | \"auth\" | \"model\" | \"complete\" | \"stream\"")]
     pub id: &'static str,
+    #[ts(type = "string")]
     pub label: &'static str,
     /// "ok", "warn", "fail" or "skip".
+    #[ts(type = "\"ok\" | \"warn\" | \"fail\" | \"skip\"")]
     pub status: &'static str,
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
     pub ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub http: Option<u16>,
 }
 

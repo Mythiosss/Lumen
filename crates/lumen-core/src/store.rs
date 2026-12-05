@@ -182,6 +182,14 @@ impl Store {
         )
     }
 
+    /// How many chats a retention period of `days` would delete now (0 = keep forever).
+    pub fn expired(&self, days: u32, now: u64) -> usize {
+        self.convs
+            .iter()
+            .filter(|c| days > 0 && c.updated < now.saturating_sub(days as u64 * 86_400_000))
+            .count()
+    }
+
     /// Deletes chats older than the retention period. Returns how many were removed.
     pub fn apply_retention(&mut self, now: u64) -> usize {
         let days = self.settings.privacy.retention_days as u64;
@@ -452,6 +460,7 @@ mod tests {
             },
         ];
         assert_eq!(s.apply_retention(10 * day), 0);
+        assert_eq!((s.expired(0, 10 * day), s.expired(5, 10 * day)), (0, 1));
         s.settings.privacy.retention_days = 5;
         assert_eq!(s.apply_retention(10 * day), 1);
         assert_eq!(s.convs[0].id, "new");

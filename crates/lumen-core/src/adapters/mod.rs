@@ -14,17 +14,19 @@ use serde_json::Value;
 
 pub(crate) use anthropic::to_part as anthropic_part;
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, ts_rs::TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
     pub context: Option<u64>,
 }
 
 /// Which `Sampling` fields a protocol actually sends. The UI shows the rest as "not sent".
-#[derive(Serialize, Clone, Copy, Debug)]
+#[derive(Serialize, ts_rs::TS, Clone, Copy, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Supports {
     pub temperature: bool,

@@ -1,0 +1,17 @@
+import { defineConfig } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+// The UI lives in ui/; Tauri loads the built files from dist/.
+export default defineConfig({
+  root: 'ui',
+  plugins: [svelte()],
+  clearScreen: false,
+  server: { port: 1420, strictPort: true },
+  build: {
+    outDir: '../dist',
+    emptyOutDir: true,
+    target: 'es2022',
+    // Two pages: the app, and the isolated confirmation window.
+    rollupOptions: { input: { main: 'ui/index.html', confirm: 'ui/confirm.html' } },
+  },
+});

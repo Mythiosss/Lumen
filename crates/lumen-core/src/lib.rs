@@ -2,6 +2,7 @@
 //! storage and credentials. The Tauri app in `src-tauri` only wraps these as commands.
 
 pub mod adapters;
+pub mod api;
 pub mod chat;
 pub mod config;
 pub mod engine;

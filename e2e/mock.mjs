@@ -20,9 +20,15 @@ export async function startMock(port = 0) {
       const text = asked.includes('image please') ? ['Here: ', '![pic](https://tracker.example/p.png?leak=1)'] : ['Reply ', String(calls.length), ' with `code`'];
       if (url.pathname.startsWith('/oa/')) {
         if (req.headers.authorization !== 'Bearer sk-oa-111') return deny();
-        if (url.pathname.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"gpt-test"}]}'); }
+        if (url.pathname.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"gpt-test"},{"id":"gpt-extra"}]}'); }
         const send = sse(res);
         return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 4 } }); send('[DONE]'); res.end(); });
+      }
+      // A self-hosted server with its own chat path, auth header, extra header and query parameter.
+      if (url.pathname.startsWith('/cu/')) {
+        if (req.headers['x-custom-key'] !== 'cu-444' || req.headers['x-org'] !== 'org-555' || url.searchParams.get('tenant') !== 't1') return deny();
+        const send = sse(res);
+        return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }); send('[DONE]'); res.end(); });
       }
       if (url.pathname.startsWith('/an/')) {
         if (req.headers['x-api-key'] !== 'sk-an-222') return deny();
@@ -54,11 +60,12 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   console.log(`OpenAI-compatible  base URL ${base}/oa/v1        key sk-oa-111  model gpt-test`);
   console.log(`Anthropic          base URL ${base}/an           key sk-an-222  model claude-test`);
   console.log(`Google Gemini      base URL ${base}/gm/v1beta    key gm-333     model gem-test`);
+  console.log(`Custom server      endpoint ${base}/cu/chat?tenant=t1  header x-custom-key: cu-444, X-Org: org-555`);
   let seen = 0;
   setInterval(() => {
     for (; seen < calls.length; seen++) {
       const h = calls[seen].headers;
-      console.log(`${calls[seen].path} key sent: ${Boolean(h.authorization || h['x-api-key'] || h['x-goog-api-key'])}`);
+      console.log(`${calls[seen].path} key sent: ${Boolean(h.authorization || h['x-api-key'] || h['x-goog-api-key'] || h['x-custom-key'])}`);
     }
   }, 200);
   process.on('SIGINT', () => process.exit(0));

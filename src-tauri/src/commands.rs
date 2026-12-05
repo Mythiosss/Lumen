@@ -1,8 +1,13 @@
 //! Commands the UI calls. They validate input, update the store, apply side effects (autostart,
 //! tray, network log) and tell every window what changed.
 
-use lumen_core::adapters::{self, ModelInfo};
-use lumen_core::chat::{ChatRequest, Message, Protocol, Role};
+use crate::confirm::{self, Ask};
+use lumen_core::adapters::ModelInfo;
+use lumen_core::api::{
+    self, About, Bootstrap, Credentials, DataInfo, FileInfo, ProviderSaved, ProvidersChanged,
+    SettingsView, Tone,
+};
+use lumen_core::chat::{ChatRequest, Message, Role};
 use lumen_core::config::{ModelRef, Params, Provider, Settings};
 use lumen_core::engine;
 use lumen_core::net::{self, now_ms, Conn, Step};
@@ -12,9 +17,9 @@ use lumen_core::store::{self, Conversation, Store};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt as _;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 pub struct AppState {
@@ -30,45 +35,26 @@ fn changed(app: &AppHandle, source: &str, what: &str) {
     let _ = app.emit("lumen:changed", json!({"what": what, "source": source}));
 }
 
-/// What the UI may know about saved credentials: whether they exist, never their values.
-fn credentials(creds: &dyn CredentialStore, settings: &Settings) -> Value {
-    let map: serde_json::Map<String, Value> = settings
-        .providers
-        .iter()
-        .map(|p| {
-            let s = Secret::load(creds, &p.id);
-            (p.id.clone(), json!({"hasKey": !s.key.is_empty(), "headers": s.headers.keys().collect::<Vec<_>>(), "needsReentry": !s.usable_for(p)}))
-        })
-        .collect();
-    Value::Object(map)
+fn credentials(creds: &dyn CredentialStore, settings: &Settings) -> Credentials {
+    secrets::states(creds, &settings.providers)
 }
 
-fn settings_view(s: &Settings) -> Value {
-    let mut v = serde_json::to_value(s).unwrap_or_default();
-    v["shortcutsEffective"] = json!(s.shortcuts_effective());
-    v
+fn settings_view(s: &Settings) -> SettingsView {
+    SettingsView::of(s)
 }
 
 #[tauri::command]
-pub fn bootstrap(state: State<AppState>) -> Value {
+pub fn bootstrap(state: State<AppState>) -> Bootstrap {
     let st = state.store.lock().unwrap();
-    let protocols: Vec<Value> = [Protocol::Openai, Protocol::Responses, Protocol::Anthropic, Protocol::Gemini]
-        .into_iter()
-        .map(|p| {
-            let a = adapters::get(p);
-            let (header, prefix) = a.default_auth();
-            json!({"id": p, "label": p.label(), "supports": a.supports(), "defaultBase": a.default_base(), "defaultAuth": {"header": header, "prefix": prefix}})
-        })
-        .collect();
-    json!({
-        "settings": settings_view(&st.settings),
-        "conversations": st.convs,
-        "credentials": credentials(state.creds.as_ref(), &st.settings),
-        "presets": presets::list().into_iter().map(|(id, name, description)| json!({"id": id, "name": name, "description": description})).collect::<Vec<_>>(),
-        "protocols": protocols,
-        "notices": st.notices,
-        "os": std::env::consts::OS,
-    })
+    Bootstrap {
+        settings: settings_view(&st.settings),
+        conversations: st.convs.clone(),
+        credentials: credentials(state.creds.as_ref(), &st.settings),
+        presets: api::presets(),
+        protocols: api::protocols(),
+        notices: st.notices.clone(),
+        os: std::env::consts::OS.into(),
+    }
 }
 
 fn merge(base: &mut Value, patch: &Value) {
@@ -103,34 +89,72 @@ fn apply_side_effects(app: &AppHandle, old: &Settings, new: &Settings) -> Res<()
 }
 
 /// Auto-saved settings changes. `patch` is a partial settings object; providers have their own commands.
+/// A shorter "delete chats not used for" period that would delete chats now is confirmed first; if the
+/// person cancels, nothing changes and the current settings come back.
 #[tauri::command]
-pub fn settings_update(
+pub async fn settings_update(
     app: AppHandle,
     window: WebviewWindow,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     patch: Value,
-) -> Res<Value> {
+) -> Res<SettingsView> {
     if patch.get("providers").is_some() {
         return Err("Providers are changed with the provider editor.".into());
     }
-    let mut st = state.store.lock().unwrap();
-    let mut v = serde_json::to_value(&st.settings).map_err(|e| e.to_string())?;
-    merge(&mut v, &patch);
-    let mut new: Settings =
-        serde_json::from_value(v).map_err(|e| format!("That value isn't valid here ({e})."))?;
-    new.behavior.params.validate()?;
-    Settings::check_shortcuts(&new.shortcuts_effective())?;
-    new.normalize();
-    apply_side_effects(&app, &st.settings, &new)?;
-    let retention_changed = new.privacy.retention_days != st.settings.privacy.retention_days;
-    st.settings = new;
-    st.save_settings()?;
-    if retention_changed && st.apply_retention(now_ms()) > 0 {
-        st.save_convs()?;
-        changed(&app, window.label(), "conversations");
+    let (new, expiring) = {
+        let st = state.store.lock().unwrap();
+        let mut v = serde_json::to_value(&st.settings).map_err(|e| e.to_string())?;
+        merge(&mut v, &patch);
+        let mut new: Settings =
+            serde_json::from_value(v).map_err(|e| format!("That value isn't valid here ({e})."))?;
+        new.behavior.params.validate()?;
+        Settings::check_shortcuts(&new.shortcuts_effective())?;
+        new.normalize();
+        let days = new.privacy.retention_days;
+        let expiring = if days != st.settings.privacy.retention_days {
+            st.expired(days, now_ms())
+        } else {
+            0
+        };
+        (new, expiring)
+    };
+    let done = if expiring > 0 {
+        let message = format!(
+            "{expiring} {} not used for {} days will be deleted now. This can't be undone.",
+            if expiring == 1 { "chat" } else { "chats" },
+            new.privacy.retention_days
+        );
+        let ask = Ask {
+            title: "Delete old chats",
+            message: &message,
+            ok: "Delete old chats",
+            tone: Tone::Danger,
+            wide: false,
+        };
+        match confirm::ask(&app, &window, ask).await {
+            Some(done) => Some(done),
+            None => return Ok(settings_view(&state.store.lock().unwrap().settings)),
+        }
+    } else {
+        None
+    };
+    let r = (|| {
+        let mut st = state.store.lock().unwrap();
+        apply_side_effects(&app, &st.settings, &new)?;
+        let retention_changed = new.privacy.retention_days != st.settings.privacy.retention_days;
+        st.settings = new;
+        st.save_settings()?;
+        if retention_changed && st.apply_retention(now_ms()) > 0 {
+            st.save_convs()?;
+            changed(&app, window.label(), "conversations");
+        }
+        changed(&app, window.label(), "settings");
+        Ok(settings_view(&st.settings))
+    })();
+    match done {
+        Some(done) => done.finish(r),
+        None => r,
     }
-    changed(&app, window.label(), "settings");
-    Ok(settings_view(&st.settings))
 }
 
 /// Restores one section ("general", "appearance", "shortcuts", "behavior", "prompts", "privacy") or all of them.
@@ -141,7 +165,7 @@ pub fn settings_reset(
     window: WebviewWindow,
     state: State<AppState>,
     section: Option<String>,
-) -> Res<Value> {
+) -> Res<SettingsView> {
     let mut st = state.store.lock().unwrap();
     let d = Settings::default();
     let mut new = st.settings.clone();
@@ -170,28 +194,7 @@ pub fn settings_reset(
     Ok(settings_view(&st.settings))
 }
 
-/// Destructive actions are confirmed in a native dialog, which page script cannot click.
-async fn confirm(app: &AppHandle, title: &str, message: &str, ok: &str) -> bool {
-    // Debug builds only: lets the end-to-end test run without a person at the dialog.
-    if cfg!(debug_assertions) && std::env::var("LUMEN_E2E_CONFIRM").is_ok_and(|v| v == "yes") {
-        return true;
-    }
-    let (tx, rx) = oneshot::channel();
-    app.dialog()
-        .message(message)
-        .title(title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            ok.into(),
-            "Cancel".into(),
-        ))
-        .show(move |yes| {
-            let _ = tx.send(yes);
-        });
-    rx.await.unwrap_or(false)
-}
-
-fn new_id(prefix: &str) -> String {
+pub(crate) fn new_id(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     format!(
@@ -213,7 +216,7 @@ pub fn provider_save(
     state: State<AppState>,
     provider: Provider,
     secret: SecretInput,
-) -> Res<Value> {
+) -> Res<ProviderSaved> {
     let mut p = provider;
     p.validate()?;
     let mut st = state.store.lock().unwrap();
@@ -235,9 +238,11 @@ pub fn provider_save(
     st.settings.normalize();
     st.save_settings()?;
     changed(&app, window.label(), "settings");
-    Ok(
-        json!({"provider": p, "settings": settings_view(&st.settings), "credentials": credentials(state.creds.as_ref(), &st.settings)}),
-    )
+    Ok(ProviderSaved {
+        provider: p,
+        settings: settings_view(&st.settings),
+        credentials: credentials(state.creds.as_ref(), &st.settings),
+    })
 }
 
 /// Ok(None) when the user cancels.
@@ -247,7 +252,7 @@ pub async fn provider_delete(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
-) -> Res<Option<Value>> {
+) -> Res<Option<ProvidersChanged>> {
     let name = state
         .store
         .lock()
@@ -258,18 +263,38 @@ pub async fn provider_delete(
         .find(|p| p.id == id)
         .map(|p| p.name.clone())
         .unwrap_or_default();
-    if !confirm(&app, "Delete provider", &format!("Delete “{name}” and remove its saved key from the credential store? Chats keep their messages."), "Delete").await {
-        return Ok(None);
+    if name.is_empty() {
+        return Err("That provider no longer exists.".into());
     }
-    let mut st = state.store.lock().unwrap();
-    st.settings.providers.retain(|p| p.id != id);
-    Secret::delete(state.creds.as_ref(), &id)?;
-    st.settings.normalize();
-    st.save_settings()?;
-    changed(&app, window.label(), "settings");
-    Ok(Some(
-        json!({"settings": settings_view(&st.settings), "credentials": credentials(state.creds.as_ref(), &st.settings)}),
-    ))
+    let message = format!("Delete “{name}” and remove its saved key from the credential store? Chats keep their messages.");
+    let Some(done) = confirm::ask(
+        &app,
+        &window,
+        Ask {
+            title: "Delete provider",
+            message: &message,
+            ok: "Delete provider",
+            tone: Tone::Danger,
+            wide: false,
+        },
+    )
+    .await
+    else {
+        return Ok(None);
+    };
+    let r = (|| {
+        let mut st = state.store.lock().unwrap();
+        st.settings.providers.retain(|p| p.id != id);
+        Secret::delete(state.creds.as_ref(), &id)?;
+        st.settings.normalize();
+        st.save_settings()?;
+        changed(&app, window.label(), "settings");
+        Ok(Some(ProvidersChanged {
+            settings: settings_view(&st.settings),
+            credentials: credentials(state.creds.as_ref(), &st.settings),
+        }))
+    })();
+    done.finish(r)
 }
 
 #[tauri::command]
@@ -278,7 +303,7 @@ pub fn provider_duplicate(
     window: WebviewWindow,
     state: State<AppState>,
     id: String,
-) -> Res<Value> {
+) -> Res<ProviderSaved> {
     let mut st = state.store.lock().unwrap();
     let Some(mut copy) = st.settings.providers.iter().find(|p| p.id == id).cloned() else {
         return Err("That provider no longer exists.".into());
@@ -289,9 +314,11 @@ pub fn provider_duplicate(
     st.settings.providers.push(copy.clone());
     st.save_settings()?;
     changed(&app, window.label(), "settings");
-    Ok(
-        json!({"provider": copy, "settings": settings_view(&st.settings), "credentials": credentials(state.creds.as_ref(), &st.settings)}),
-    )
+    Ok(ProviderSaved {
+        provider: copy,
+        settings: settings_view(&st.settings),
+        credentials: credentials(state.creds.as_ref(), &st.settings),
+    })
 }
 
 fn draft_conn_parts(
@@ -518,18 +545,52 @@ pub fn chat_update(
     Ok(json!(c))
 }
 
+/// Ok(false) when the person cancels.
 #[tauri::command]
-pub fn chat_delete(
+pub async fn chat_delete(
     app: AppHandle,
     window: WebviewWindow,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     id: String,
-) -> Res<()> {
-    let mut st = state.store.lock().unwrap();
-    st.convs.retain(|c| c.id != id);
-    st.save_convs()?;
-    changed(&app, window.label(), "conversations");
-    Ok(())
+) -> Res<bool> {
+    let title = state
+        .store
+        .lock()
+        .unwrap()
+        .convs
+        .iter()
+        .find(|c| c.id == id)
+        .map(|c| c.title.clone());
+    let Some(title) = title else {
+        return Err("That chat no longer exists.".into());
+    };
+    let message = format!(
+        "“{}” will be deleted permanently.",
+        if title.is_empty() { "Untitled" } else { &title }
+    );
+    let Some(done) = confirm::ask(
+        &app,
+        &window,
+        Ask {
+            title: "Delete chat",
+            message: &message,
+            ok: "Delete chat",
+            tone: Tone::Danger,
+            wide: false,
+        },
+    )
+    .await
+    else {
+        return Ok(false);
+    };
+    let r = (|| {
+        let mut st = state.store.lock().unwrap();
+        st.convs.retain(|c| c.id != id);
+        st.save_convs()?;
+        changed(&app, window.label(), "conversations");
+        Ok(true)
+    })();
+    done.finish(r)
 }
 
 /* Data & storage */
@@ -538,21 +599,29 @@ fn file_size(p: &std::path::Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
 
+fn file_info(p: &std::path::Path) -> FileInfo {
+    FileInfo {
+        path: p.display().to_string(),
+        size: file_size(p),
+    }
+}
+
 #[tauri::command]
-pub fn data_info(app: AppHandle, state: State<AppState>) -> Value {
+pub fn data_info(state: State<AppState>) -> DataInfo {
     let st = state.store.lock().unwrap();
-    let cache = app.path().app_local_data_dir().ok();
-    json!({
-        "dir": st.dir,
-        "settingsFile": {"path": st.settings_path(), "size": file_size(&st.settings_path())},
-        "conversationsFile": {"path": st.convs_path(), "size": file_size(&st.convs_path())},
-        "conversations": st.convs.len(),
-        "messages": st.convs.iter().map(|c| c.messages.len()).sum::<usize>(),
-        "schemaVersion": lumen_core::config::SCHEMA_VERSION,
-        "notices": st.notices,
-        "cacheDir": cache,
-        "credentials": st.settings.providers.iter().filter(|p| !Secret::load(state.creds.as_ref(), &p.id).is_empty()).count(),
-    })
+    DataInfo {
+        dir: st.dir.display().to_string(),
+        settings_file: file_info(&st.settings_path()),
+        conversations_file: file_info(&st.convs_path()),
+        conversations: st.convs.len() as u32,
+        messages: st.convs.iter().map(|c| c.messages.len()).sum::<usize>() as u32,
+        schema_version: lumen_core::config::SCHEMA_VERSION,
+        notices: st.notices.clone(),
+        credentials: credentials(state.creds.as_ref(), &st.settings)
+            .values()
+            .filter(|c| c.has_key || !c.headers.is_empty())
+            .count() as u32,
+    }
 }
 
 async fn ask_save(
@@ -571,10 +640,11 @@ async fn ask_save(
     rx.await.ok().flatten().and_then(|p| p.into_path().ok())
 }
 
-async fn ask_open(app: &AppHandle) -> Option<std::path::PathBuf> {
+async fn ask_open(app: &AppHandle, title: &str) -> Option<std::path::PathBuf> {
     let (tx, rx) = oneshot::channel();
     app.dialog()
         .file()
+        .set_title(title)
         .add_filter("Lumen file", &["json"])
         .pick_file(move |p| {
             let _ = tx.send(p);
@@ -627,7 +697,7 @@ pub async fn data_import(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Res<Option<usize>> {
-    let Some(path) = ask_open(&app).await else {
+    let Some(path) = ask_open(&app, "Import chats").await else {
         return Ok(None);
     };
     let v: Value = serde_json::from_slice(
@@ -665,7 +735,7 @@ pub async fn data_restore(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Res<Option<Value>> {
-    let Some(path) = ask_open(&app).await else {
+    let Some(path) = ask_open(&app, "Choose a Lumen backup").await else {
         return Ok(None);
     };
     let v: Value = serde_json::from_slice(
@@ -673,20 +743,40 @@ pub async fn data_restore(
     )
     .map_err(|_| "This file is not valid JSON.".to_string())?;
     let (settings, convs) = store::restore(&v)?;
-    let msg = format!("Replace all settings and chats with this backup ({} chats, {} providers)? Saved keys are used again only for providers whose address is unchanged.", convs.len(), settings.providers.len());
-    if !confirm(&app, "Restore backup", &msg, "Replace").await {
+    let n = |count: usize, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
+    let msg = format!(
+        "Replace all settings and chats with this backup ({}, {})? Saved keys are used again only for providers whose address is unchanged.",
+        n(convs.len(), "chat"),
+        n(settings.providers.len(), "provider")
+    );
+    let Some(done) = confirm::ask(
+        &app,
+        &window,
+        Ask {
+            title: "Restore backup",
+            message: &msg,
+            ok: "Replace everything",
+            tone: Tone::Danger,
+            wide: true,
+        },
+    )
+    .await
+    else {
         return Ok(None);
-    }
-    let mut st = state.store.lock().unwrap();
-    apply_side_effects(&app, &st.settings, &settings)?;
-    st.settings = settings;
-    st.convs = convs;
-    st.save_settings()?;
-    st.save_convs()?;
-    changed(&app, window.label(), "all");
-    Ok(Some(
-        json!({"conversations": st.convs.len(), "providers": st.settings.providers.len()}),
-    ))
+    };
+    let r = (|| {
+        let mut st = state.store.lock().unwrap();
+        apply_side_effects(&app, &st.settings, &settings)?;
+        st.settings = settings;
+        st.convs = convs;
+        st.save_settings()?;
+        st.save_convs()?;
+        changed(&app, window.label(), "all");
+        Ok(Some(
+            json!({"conversations": st.convs.len(), "providers": st.settings.providers.len()}),
+        ))
+    })();
+    done.finish(r)
 }
 
 /// Ok(false) when the user cancels. Credentials are not touched.
@@ -696,23 +786,34 @@ pub async fn data_clear_history(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Res<bool> {
-    if !confirm(
+    let Some(done) = confirm::ask(
         &app,
-        "Clear chat history",
-        "Delete every chat? This can't be undone. Providers and saved keys stay.",
-        "Delete chats",
+        &window,
+        Ask {
+            title: "Clear chat history",
+            message: "Delete every chat? This can't be undone. Providers and saved keys stay.",
+            ok: "Clear history",
+            tone: Tone::Danger,
+            wide: false,
+        },
     )
     .await
-    {
+    else {
         return Ok(false);
-    }
-    let mut st = state.store.lock().unwrap();
-    st.convs.clear();
-    st.settings.last_conversation.clear();
-    st.save_convs()?;
-    st.save_settings()?;
-    changed(&app, window.label(), "conversations");
-    Ok(true)
+    };
+    let r = (|| {
+        let mut st = state.store.lock().unwrap();
+        let old = std::mem::take(&mut st.convs);
+        if let Err(e) = st.save_convs() {
+            st.convs = old; // nothing changed on disk; keep it that way in memory too
+            return Err(e);
+        }
+        st.settings.last_conversation.clear();
+        st.save_settings()?;
+        changed(&app, window.label(), "conversations");
+        Ok(true)
+    })();
+    done.finish(r)
 }
 
 #[tauri::command]
@@ -728,16 +829,22 @@ pub async fn credentials_clear(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
-) -> Res<Option<Value>> {
-    if !confirm(&app, "Remove saved keys", "Remove every provider's saved key and header values from the credential store? Provider settings and chats stay.", "Remove keys").await {
+) -> Res<Option<ProvidersChanged>> {
+    let Some(done) = confirm::ask(&app, &window, Ask { title: "Remove saved keys", message: "Remove every provider's saved key and header values from the credential store? Provider settings and chats stay.", ok: "Remove keys", tone: Tone::Danger, wide: false }).await else {
         return Ok(None);
-    }
-    let st = state.store.lock().unwrap();
-    for p in &st.settings.providers {
-        Secret::delete(state.creds.as_ref(), &p.id)?;
-    }
-    changed(&app, window.label(), "settings");
-    Ok(Some(credentials(state.creds.as_ref(), &st.settings)))
+    };
+    let r = (|| {
+        let st = state.store.lock().unwrap();
+        for p in &st.settings.providers {
+            Secret::delete(state.creds.as_ref(), &p.id)?;
+        }
+        changed(&app, window.label(), "settings");
+        Ok(Some(ProvidersChanged {
+            settings: settings_view(&st.settings),
+            credentials: credentials(state.creds.as_ref(), &st.settings),
+        }))
+    })();
+    done.finish(r)
 }
 
 /// Deletes settings, chats and every saved credential, then starts fresh.
@@ -748,34 +855,43 @@ pub async fn data_delete_all(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Res<bool> {
-    if !confirm(
+    let Some(done) = confirm::ask(
         &app,
-        "Delete all Lumen data",
-        "Delete all settings, chats and saved keys, and start fresh? This can't be undone.",
-        "Delete everything",
+        &window,
+        Ask {
+            title: "Delete all Lumen data",
+            message:
+                "Delete all settings, chats and saved keys, and start fresh? This can't be undone.",
+            ok: "Delete everything",
+            tone: Tone::Danger,
+            wide: false,
+        },
     )
     .await
-    {
+    else {
         return Ok(false);
-    }
-    let mut st = state.store.lock().unwrap();
-    for p in &st.settings.providers {
-        Secret::delete(state.creds.as_ref(), &p.id)?;
-    }
-    let fresh = Settings::default();
-    apply_side_effects(&app, &st.settings, &fresh)?;
-    for path in [st.settings_path(), st.convs_path()] {
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .map_err(|e| format!("Could not delete {}: {e}", path.display()))?;
+    };
+    let r = (|| {
+        let mut st = state.store.lock().unwrap();
+        for p in &st.settings.providers {
+            Secret::delete(state.creds.as_ref(), &p.id)?;
         }
-    }
-    st.settings = fresh;
-    st.settings.normalize();
-    st.convs.clear();
-    st.notices.clear();
-    changed(&app, window.label(), "all");
-    Ok(true)
+        let fresh = Settings::default();
+        apply_side_effects(&app, &st.settings, &fresh)?;
+        for path in [st.settings_path(), st.convs_path()] {
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("Could not delete {}: {e}", path.display()))?;
+            }
+        }
+        st.settings = fresh;
+        st.settings.normalize();
+        st.convs.clear();
+        st.notices.clear();
+        changed(&app, window.label(), "all");
+        Ok(true)
+    })();
+    done.finish(r)
 }
 
 #[tauri::command]
@@ -795,19 +911,24 @@ pub fn netlog_clear() {
 }
 
 #[tauri::command]
-pub fn about(app: AppHandle, state: State<AppState>) -> Value {
-    json!({
-        "name": app.package_info().name,
-        "version": app.package_info().version.to_string(),
-        "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
-        "target": env!("LUMEN_TARGET"),
-        "rustc": env!("LUMEN_RUSTC"),
-        "tauri": tauri::VERSION,
-        "webview": tauri::webview_version().unwrap_or_default(),
-        "os": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "dataDir": state.store.lock().unwrap().dir,
-    })
+pub fn about(app: AppHandle, state: State<AppState>) -> About {
+    About {
+        name: app.package_info().name.clone(),
+        version: app.package_info().version.to_string(),
+        profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+        .into(),
+        target: env!("LUMEN_TARGET").into(),
+        rustc: env!("LUMEN_RUSTC").into(),
+        tauri: tauri::VERSION.into(),
+        webview: tauri::webview_version().unwrap_or_default(),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        data_dir: state.store.lock().unwrap().dir.display().to_string(),
+    }
 }
 
 #[tauri::command]
@@ -815,7 +936,11 @@ pub fn window_new(app: AppHandle) -> Res<()> {
     crate::open_window(&app, &new_id("w")).map_err(|e| format!("Could not open a window: {e}"))
 }
 
-#[tauri::command]
-pub fn app_quit(app: AppHandle) {
-    app.exit(0);
+/// Closing the main window while a reply is being written (when "confirm exit" is on).
+pub async fn confirm_quit(app: AppHandle, window: WebviewWindow) {
+    let ask = Ask { title: "Quit Lumen", message: "A reply is still being written. Quitting stops it, and the unfinished reply is not saved.", ok: "Quit", tone: Tone::Warning, wide: false };
+    if let Some(done) = confirm::ask(&app, &window, ask).await {
+        let _ = done.finish(Ok(()));
+        app.exit(0);
+    }
 }

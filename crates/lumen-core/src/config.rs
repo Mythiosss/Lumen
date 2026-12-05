@@ -8,11 +8,13 @@ use crate::chat::{Protocol, Sampling};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use ts_rs::TS;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export)]
 pub struct Settings {
     pub version: u32,
     pub general: General,
@@ -48,14 +50,14 @@ impl Default for Settings {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelRef {
     pub provider: String,
     pub model: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum StartPage {
     #[default]
@@ -63,7 +65,7 @@ pub enum StartPage {
     Last,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NewChatModel {
     #[default]
@@ -71,7 +73,7 @@ pub enum NewChatModel {
     Last,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct General {
     pub launch_on_startup: bool,
@@ -99,7 +101,7 @@ impl Default for General {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     #[default]
@@ -108,7 +110,7 @@ pub enum Theme {
     Dark,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Font {
     #[default]
@@ -116,24 +118,7 @@ pub enum Font {
     System,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Density {
-    #[default]
-    Comfortable,
-    Compact,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Motion {
-    #[default]
-    System,
-    Reduce,
-    Full,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Appearance {
     pub theme: Theme,
@@ -142,9 +127,6 @@ pub struct Appearance {
     pub font_size: u32,
     /// Whole-window zoom in percent.
     pub ui_scale: u32,
-    pub density: Density,
-    pub sidebar_width: u32,
-    pub motion: Motion,
 }
 
 impl Default for Appearance {
@@ -154,14 +136,11 @@ impl Default for Appearance {
             font: Font::Geist,
             font_size: 15,
             ui_scale: 100,
-            density: Density::Comfortable,
-            sidebar_width: 272,
-            motion: Motion::System,
         }
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {
     #[default]
@@ -184,7 +163,7 @@ impl Style {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Behavior {
     pub params: Params,
@@ -209,28 +188,38 @@ impl Default for Behavior {
 }
 
 /// One layer of request behavior. `None` leaves the value to a less specific layer.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Params {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub top_p: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
     pub max_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub frequency_penalty: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub presence_penalty: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
     pub timeout: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub retries: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub extra: Option<Map<String, Value>>,
 }
 
@@ -310,7 +299,7 @@ pub fn resolve(layers: &[&Params]) -> Resolved {
     r
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Preset {
     pub id: String,
@@ -318,7 +307,7 @@ pub struct Preset {
     pub text: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Prompts {
     /// Always sent, before any preset.
@@ -361,7 +350,7 @@ impl Default for Prompts {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 #[derive(Default)]
 pub struct Privacy {
@@ -371,7 +360,7 @@ pub struct Privacy {
     pub network_log: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthKind {
     /// The protocol's own scheme: x-api-key (Anthropic), x-goog-api-key (Gemini), Bearer otherwise.
@@ -383,7 +372,7 @@ pub enum AuthKind {
     None,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Auth {
     pub kind: AuthKind,
@@ -395,14 +384,14 @@ pub struct Auth {
     pub param: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Pair {
     pub name: String,
     pub value: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Caps {
     pub text: bool,
@@ -432,22 +421,23 @@ impl Default for Caps {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelCfg {
     pub id: String,
     /// Display name; empty shows the id.
     pub alias: String,
-    pub favorite: bool,
     /// Context window in tokens, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
     pub context: Option<u64>,
     pub caps: Caps,
     pub params: Params,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export)]
 pub struct Provider {
     pub id: String,
     pub name: String,
@@ -643,6 +633,21 @@ pub fn default_shortcuts() -> BTreeMap<&'static str, &'static str> {
     ])
 }
 
+/// The name the Settings page shows for a shortcut action.
+pub fn shortcut_label(action: &str) -> &str {
+    match action {
+        "newChat" => "New chat",
+        "search" => "Search chats",
+        "settings" => "Open settings",
+        "newWindow" => "New window",
+        "stop" => "Stop reply",
+        "send" => "Send message",
+        "copyLast" => "Copy last reply",
+        "toggleSidebar" => "Show or hide sidebar",
+        other => other,
+    }
+}
+
 impl Settings {
     /// Shortcut map with defaults filled in.
     pub fn shortcuts_effective(&self) -> BTreeMap<String, String> {
@@ -667,7 +672,6 @@ impl Settings {
         let a = &mut self.appearance;
         a.font_size = a.font_size.clamp(12, 22);
         a.ui_scale = a.ui_scale.clamp(80, 150);
-        a.sidebar_width = a.sidebar_width.clamp(220, 420);
         self.shortcuts
             .retain(|k, _| default_shortcuts().contains_key(k.as_str()));
         if self.behavior.params.validate().is_err() {
@@ -706,8 +710,23 @@ impl Settings {
             if combo.is_empty() {
                 continue;
             }
-            if let Some(other) = seen.insert(combo.to_lowercase(), action) {
-                return Err(format!("{combo} is already used by “{other}”."));
+            let key = combo.rsplit('+').next().unwrap_or_default();
+            let lower = combo.to_lowercase();
+            let modified = lower.contains("mod+") || lower.contains("alt+");
+            let function_key = key.len() > 1
+                && key.to_ascii_uppercase().starts_with('F')
+                && key[1..].parse::<u8>().is_ok();
+            if !modified && !key.eq_ignore_ascii_case("Escape") && !function_key {
+                return Err(format!(
+                    "{combo} would get in the way of typing. Add Ctrl or Alt."
+                ));
+            }
+            if let Some(other) = seen.insert(lower, action) {
+                return Err(format!(
+                    "{combo} would be used by both “{}” and “{}”. Pick another combination.",
+                    shortcut_label(other),
+                    shortcut_label(action)
+                ));
             }
         }
         Ok(())
@@ -899,11 +918,21 @@ mod tests {
         let mut map = s.shortcuts_effective();
         assert!(Settings::check_shortcuts(&map).is_ok());
         map.insert("search".into(), "mod+n".into());
-        assert!(Settings::check_shortcuts(&map)
-            .unwrap_err()
-            .contains("newChat"));
+        let e = Settings::check_shortcuts(&map).unwrap_err();
+        assert!(
+            e.contains("“New chat”") && e.contains("“Search chats”"),
+            "{e}"
+        );
         map.insert("search".into(), String::new());
         assert!(Settings::check_shortcuts(&map).is_ok());
+        for typing in ["K", "Shift+K", "Enter"] {
+            map.insert("search".into(), typing.into());
+            assert!(Settings::check_shortcuts(&map).is_err(), "{typing}");
+        }
+        for ok in ["F2", "Alt+K", "Mod+Shift+F"] {
+            map.insert("search".into(), ok.into());
+            assert!(Settings::check_shortcuts(&map).is_ok(), "{ok}");
+        }
         s.shortcuts.insert("send".into(), String::new());
         assert_eq!(s.shortcuts_effective()["send"], "");
     }

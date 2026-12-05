@@ -86,11 +86,17 @@ pub struct Secret {
 }
 
 /// What the settings form sends. Blank values keep what is already stored.
-#[derive(Deserialize, Default, Clone, Debug)]
+/// Input only: a key goes in through this and never comes back out.
+#[derive(Deserialize, ts_rs::TS, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export)]
 pub struct SecretInput {
+    #[ts(optional)]
     pub key: Option<String>,
+    #[ts(as = "Option<bool>", optional)]
     pub clear_key: bool,
+    /// Header name -> value. A blank value keeps the saved one.
+    #[ts(as = "Option<BTreeMap<String, String>>", optional)]
     pub headers: BTreeMap<String, String>,
 }
 
@@ -268,6 +274,36 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
     cleaned
 }
 
+/// What the UI may know about a provider's saved credentials: whether they exist, never their values.
+#[derive(Serialize, ts_rs::TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CredentialState {
+    pub has_key: bool,
+    /// Names of custom headers that have a saved value.
+    pub headers: Vec<String>,
+    /// Values were saved for a different address, so they are not sent until entered again.
+    pub needs_reentry: bool,
+}
+
+pub fn states(
+    store: &dyn CredentialStore,
+    providers: &[Provider],
+) -> BTreeMap<String, CredentialState> {
+    providers
+        .iter()
+        .map(|p| {
+            let s = Secret::load(store, &p.id);
+            let state = CredentialState {
+                has_key: !s.key.is_empty(),
+                headers: s.headers.keys().cloned().collect(),
+                needs_reentry: !s.usable_for(p),
+            };
+            (p.id.clone(), state)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +434,43 @@ mod tests {
         Secret::delete(store, id).unwrap();
         Secret::default().store(store, id).unwrap();
         assert_eq!(Secret::load(store, id), Secret::default());
+    }
+
+    #[test]
+    fn credential_states_report_presence_never_values() {
+        let store = MemoryStore::default();
+        let p = Provider {
+            id: "p1".into(),
+            name: "P".into(),
+            base_url: "https://api.example.com/v1".into(),
+            headers: vec!["X-Org".into()],
+            ..Default::default()
+        };
+        let input = SecretInput {
+            key: Some("sk-very-secret".into()),
+            headers: BTreeMap::from([("X-Org".into(), "org-hidden".into())]),
+            ..Default::default()
+        };
+        after_input(&store, &p, &input)
+            .unwrap()
+            .store(&store, &p.id)
+            .unwrap();
+        let st = states(&store, std::slice::from_ref(&p));
+        assert_eq!(
+            st["p1"],
+            CredentialState {
+                has_key: true,
+                headers: vec!["X-Org".into()],
+                needs_reentry: false
+            }
+        );
+        let json = serde_json::to_string(&st).unwrap();
+        assert!(!json.contains("sk-very-secret") && !json.contains("org-hidden"));
+        let moved = Provider {
+            base_url: "https://other.example.com/v1".into(),
+            ..p
+        };
+        assert!(states(&store, &[moved])["p1"].needs_reentry);
     }
 
     #[test]

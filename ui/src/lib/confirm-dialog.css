@@ -1,0 +1,17 @@
+/* Lumen's confirmation dialog. Builds on the shared dialog styles in style.css (border, radius, shadow,
+   backdrop, .actions buttons); only the icon row, sizes and states are added here. */
+dialog.lumen-confirm { width: min(420px, 92vw); padding: 20px 22px 22px; }
+dialog.lumen-confirm.wide { width: min(520px, 92vw); }
+.lumen-confirm .lc-head { display: flex; align-items: center; gap: 10px; }
+.lumen-confirm .lc-icon { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; border-radius: 50%; background: var(--hover); color: var(--text); }
+.lumen-confirm[data-tone="danger"] .lc-icon { color: var(--danger); }
+.lumen-confirm .lc-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.lumen-confirm h2 { font-size: 16px; }
+.lumen-confirm p { margin: 12px 0 20px; line-height: 1.5; overflow-wrap: anywhere; }
+.lumen-confirm .error { margin: -8px 0 16px; }
+.lumen-confirm .actions button:disabled { opacity: 0.6; cursor: default; }
+.lumen-confirm .actions button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.lumen-confirm .lc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* The isolated confirm window is transparent; the dialog's backdrop dims the window behind it. */
+html.confirm-page, html.confirm-page body { background: transparent; overflow: hidden; }
