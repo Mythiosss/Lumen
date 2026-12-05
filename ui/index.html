@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Lumen</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-mark" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.6" fill="currentColor" stroke="none"/><path d="M12 3a9 9 0 0 1 9 9"/><path d="M12 21a9 9 0 0 1-9-9"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M18.4 3.6a2 2 0 0 1 2.9 2.9L12.5 15.3 9 16l.7-3.5z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.9 12.1 8.6-8.6M16.5 6.5l2.5 2.5M14.5 8.5l1.8 1.8"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M15.5 4.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M17 7 7 17M7 7l10 10"/></symbol>
+    <symbol id="i-write" viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M14.5 4.5a2.1 2.1 0 0 1 3 3L9 16l-4 1 1-4z"/></symbol>
+    <symbol id="i-learn" viewBox="0 0 24 24"><path d="M4 18.5V5.5A1.5 1.5 0 0 1 5.5 4H20v13H5.5A1.5 1.5 0 0 0 4 18.5 1.5 1.5 0 0 0 5.5 20H20"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m15.5 17 5-5-5-5M8.5 7l-5 5 5 5"/></symbol>
+    <symbol id="i-life" viewBox="0 0 24 24"><path d="M5 10h12v4a6 6 0 0 1-6 6h0a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M9 4v3M13 4v3"/></symbol>
+  </svg>
+
+  <nav class="sidebar" id="sidebar" aria-label="Chats">
+    <div class="side-top" data-tauri-drag-region>
+      <button id="toggle-side" class="icon-btn" aria-label="Collapse sidebar" aria-expanded="true" title="Toggle sidebar (Ctrl+B)">
+        <svg class="i"><use href="#i-sidebar"/></svg>
+      </button>
+      <span class="wordmark">Lumen</span>
+    </div>
+    <button id="new-chat" class="nav-row new" title="New chat (Ctrl+N)">
+      <span class="new-dot"><svg class="i"><use href="#i-new"/></svg></span><span class="txt">New chat</span>
+    </button>
+    <label class="nav-row search-row" title="Search chats (Ctrl+K)">
+      <svg class="i"><use href="#i-search"/></svg>
+      <input id="search" class="txt" type="search" placeholder="Search chats" aria-label="Search chats">
+    </label>
+    <div class="label txt" id="recents-label">Recents</div>
+    <ul id="chats" class="chats txt" aria-labelledby="recents-label"></ul>
+    <button id="open-settings" class="profile" title="Settings">
+      <span class="avatar"><svg class="i"><use href="#i-key"/></svg></span>
+      <span class="who txt"><span class="who-name">Providers</span><span id="key-state" class="who-sub">Not set</span></span>
+    </button>
+  </nav>
+
+  <div class="win-ctrl">
+    <button id="win-min" aria-label="Minimize"><svg class="i"><use href="#i-min"/></svg></button>
+    <button id="win-max" aria-label="Maximize"><svg class="i"><use href="#i-max"/></svg></button>
+    <button id="win-close" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+
+  <main id="main" class="empty">
+    <header class="chat-head" data-tauri-drag-region>
+      <button id="title-btn" class="title-btn" popovertarget="title-menu" aria-haspopup="menu">
+        <span id="title-text"></span><svg class="i sm"><use href="#i-chevron"/></svg>
+      </button>
+      <input id="title-input" class="title-input" aria-label="Chat title" hidden>
+      <div id="title-menu" class="menu" popover role="menu">
+        <button role="menuitem" id="rename-btn"><svg class="i"><use href="#i-pencil"/></svg>Rename</button>
+        <button role="menuitem" id="delete-btn" class="danger"><svg class="i"><use href="#i-trash"/></svg>Delete</button>
+      </div>
+    </header>
+
+    <div class="scroll" id="scroll">
+      <div class="hero">
+        <svg class="mark"><use href="#i-mark"/></svg>
+        <h1 id="greeting">Good evening</h1>
+      </div>
+      <div id="thread" class="thread" role="log" aria-live="polite" aria-label="Conversation"></div>
+    </div>
+
+    <div class="dock">
+      <form id="composer" class="composer">
+        <div id="error" class="error" role="alert" hidden></div>
+        <textarea id="input" rows="1" placeholder="How can I help you today?" aria-label="Message"></textarea>
+        <div class="tools">
+          <button type="button" id="model-btn" class="model-btn" popovertarget="model-menu" aria-haspopup="menu">
+            <span id="model-name">Choose a model</span><svg class="i sm"><use href="#i-chevron"/></svg>
+          </button>
+          <div id="model-menu" class="menu model-menu" popover role="menu"></div>
+          <button id="send" class="send" type="submit" aria-label="Send" disabled>
+            <svg class="i"><use href="#i-arrow-up"/></svg>
+          </button>
+        </div>
+      </form>
+      <div class="chips" id="chips">
+        <button type="button" data-prompt="Help me write "><svg class="i"><use href="#i-write"/></svg>Write</button>
+        <button type="button" data-prompt="Teach me about "><svg class="i"><use href="#i-learn"/></svg>Learn</button>
+        <button type="button" data-prompt="Help me with this code:&#10;"><svg class="i"><use href="#i-code"/></svg>Code</button>
+        <button type="button" data-prompt="I need advice on "><svg class="i"><use href="#i-life"/></svg>Life stuff</button>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form id="settings-form" novalidate>
+      <div class="dialog-head">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" id="settings-close" class="icon-btn" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <label>Provider
+        <select id="prov-select"></select>
+      </label>
+      <label>Name
+        <input id="prov-name" autocomplete="off">
+      </label>
+      <label>Base URL <small>(optional for official APIs; set it for a proxy, gateway or local server)</small>
+        <input id="base-url" type="url" autocomplete="off">
+      </label>
+      <label>API key
+        <input id="api-key" type="password" autocomplete="off">
+        <small id="key-status"></small>
+      </label>
+      <label>Model ID
+        <input id="prov-model" list="prov-models" autocomplete="off" spellcheck="false">
+        <datalist id="prov-models"></datalist>
+      </label>
+      <label>System prompt <small>(optional, applies to every chat)</small>
+        <textarea id="system" rows="3"></textarea>
+      </label>
+      <div id="settings-error" class="error" role="alert" hidden></div>
+      <div class="actions">
+        <button type="button" id="prov-delete" class="push-left danger-link">Delete provider</button>
+        <button type="button" id="settings-cancel">Cancel</button>
+        <button type="submit" id="settings-save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="actions">
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="ok" id="confirm-ok" class="danger-btn"></button>
+      </div>
+    </form>
+  </dialog>
+  <script src="vendor/marked.umd.js"></script>
+  <script src="vendor/purify.js"></script>
+  <script src="api.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

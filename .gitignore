@@ -1,0 +1,131 @@
+# --- Original rules (kept) ---
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+/target
+
+# --- Rust / Cargo ---
+target/
+**/*.rs.bk
+*.pdb
+# Cargo.lock is committed on purpose (application, reproducible builds)
+
+# --- Tauri 2 build output ---
+src-tauri/gen/
+src-tauri/WixTools/
+*.msi
+*.msix
+*.appx
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*-setup.exe
+
+# --- Node.js / TypeScript ---
+node_modules/
+dist/
+build/
+out/
+.vite/
+.cache/
+.parcel-cache/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm/
+.pnpm-store/
+.yarn/*
+!.yarn/releases
+# package-lock.json is committed on purpose
+
+# --- Environment files and credentials (no env file of any kind is committed) ---
+.env
+.env.*
+*.env
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials*.json
+secrets*.json
+secrets*.toml
+secrets*.yaml
+secrets*.yml
+*.secret
+*.secrets
+.netrc
+.npmrc
+.tauri/*.key
+
+# --- Local databases, logs, dumps ---
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+logs/
+*.dmp
+*.stackdump
+coverage/
+e2e/out/
+e2e/screenshots/
+
+# --- AI agent / Claude local artifacts ---
+.claude/
+.claude-worktrees/
+CLAUDE.local.md
+.cowork/
+.impeccable/
+.codex/
+.cursor/
+.aider*
+.continue/
+*.transcript.json
+*.transcript.md
+
+# --- Temporary files ---
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+
+# --- IDEs ---
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+.idea/
+*.iml
+.vs/
+*.suo
+*.user
+.fleet/
+.zed/
+
+# --- Windows / macOS / Linux ---
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+.DS_Store
+._*
+.directory

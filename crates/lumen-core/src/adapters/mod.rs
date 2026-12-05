@@ -1,0 +1,191 @@
+//! One adapter per wire protocol. An adapter turns the neutral `ChatRequest` into that API's
+//! request body and decodes its responses back into a neutral `Reply`. Adding a protocol means
+//! adding a module here; the conversation engine and the UI do not change.
+
+mod anthropic;
+mod gemini;
+mod openai;
+mod responses;
+
+use crate::chat::{ChatRequest, Protocol, Reply};
+use crate::config::Provider;
+use serde::Serialize;
+use serde_json::Value;
+
+pub(crate) use anthropic::to_part as anthropic_part;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+}
+
+/// Which `Sampling` fields a protocol actually sends. The UI shows the rest as "not sent".
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Supports {
+    pub temperature: bool,
+    pub top_p: bool,
+    pub max_tokens: bool,
+    pub frequency_penalty: bool,
+    pub presence_penalty: bool,
+    pub reasoning_effort: bool,
+    pub model_discovery: bool,
+}
+
+pub trait Adapter: Sync {
+    fn protocol(&self) -> Protocol;
+    /// Used when the provider leaves the base URL empty; "" means the user must supply one.
+    fn default_base(&self) -> &'static str;
+    fn chat_url(&self, base: &str, model: &str, stream: bool) -> String;
+    fn models_url(&self, base: &str) -> String;
+    /// (header name, prefix) used by `AuthKind::Default`.
+    fn default_auth(&self) -> (&'static str, &'static str);
+    fn supports(&self) -> Supports;
+    /// Protocol headers such as an API version.
+    fn headers(&self, _p: &Provider, _model: &str) -> Vec<(String, String)> {
+        vec![]
+    }
+    fn body(&self, p: &Provider, req: &ChatRequest) -> Value;
+    fn decoder(&self) -> Box<dyn Decoder>;
+    /// Decodes a whole (non-streamed) response.
+    fn decode_full(&self, body: &Value, reply: &mut Reply) -> Result<(), String>;
+    fn models(&self, body: &Value) -> Vec<ModelInfo>;
+    fn error_message(&self, body: &Value) -> Option<String> {
+        body["error"]["message"]
+            .as_str()
+            .or(body["error"].as_str())
+            .or(body["message"].as_str())
+            .or(body["detail"].as_str())
+            .map(str::to_string)
+    }
+}
+
+pub trait Decoder: Send {
+    /// Applies one streamed event and returns text to show, if any.
+    fn event(&mut self, data: &Value, reply: &mut Reply) -> Result<Option<String>, String>;
+    fn finish(&mut self, _reply: &mut Reply) {}
+}
+
+pub fn get(p: Protocol) -> &'static dyn Adapter {
+    match p {
+        Protocol::Openai => &openai::OpenAi,
+        Protocol::Responses => &responses::Responses,
+        Protocol::Anthropic => &anthropic::Anthropic,
+        Protocol::Gemini => &gemini::Gemini,
+    }
+}
+
+/// Merges `extra` fields into a request body last; a `null` value removes the field.
+pub(crate) fn merge_extra(body: &mut Value, extra: &serde_json::Map<String, Value>) {
+    if let Some(obj) = body.as_object_mut() {
+        for (k, v) in extra {
+            if v.is_null() {
+                obj.remove(k);
+            } else {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+    }
+}
+
+pub(crate) fn map_stop(s: &str) -> String {
+    match s {
+        "end_turn" | "stop" | "stop_sequence" | "STOP" | "completed" => "end",
+        "max_tokens" | "length" | "MAX_TOKENS" | "max_output_tokens" => "max_tokens",
+        "tool_use" | "tool_calls" | "function_call" => "tool_use",
+        "refusal" | "content_filter" | "SAFETY" | "RECITATION" | "BLOCKLIST"
+        | "PROHIBITED_CONTENT" | "SPII" => "refusal",
+        other => return other.to_lowercase(),
+    }
+    .into()
+}
+
+#[cfg(test)]
+pub(crate) mod testutil {
+    use super::*;
+    use crate::chat::{Message, Part, Role, Sampling};
+    use serde_json::json;
+
+    pub fn convo() -> Vec<Message> {
+        vec![
+            Message::user("Weather?"),
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Text {
+                        text: "Checking.".into(),
+                    },
+                    Part::ToolCall {
+                        id: "c1".into(),
+                        name: "weather".into(),
+                        input: json!({"city": "Bandung"}),
+                    },
+                ],
+                model: None,
+                provider: None,
+                usage: None,
+            },
+            Message {
+                role: Role::User,
+                parts: vec![Part::ToolResult {
+                    id: "c1".into(),
+                    name: "weather".into(),
+                    content: "21C".into(),
+                    is_error: false,
+                }],
+                model: None,
+                provider: None,
+                usage: None,
+            },
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Native {
+                        protocol: Protocol::Anthropic,
+                        value: json!({"type": "thinking", "thinking": "", "signature": "s"}),
+                    },
+                    Part::Text {
+                        text: "21C.".into(),
+                    },
+                ],
+                model: None,
+                provider: None,
+                usage: None,
+            },
+            Message::user("Thanks"),
+        ]
+    }
+
+    pub fn sampling() -> Sampling {
+        Sampling {
+            temperature: Some(0.3),
+            top_p: Some(0.8),
+            max_tokens: Some(500),
+            frequency_penalty: Some(0.1),
+            presence_penalty: Some(0.2),
+            reasoning_effort: Some("high".into()),
+            extra: json!({"seed": 7, "drop_me": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+        }
+    }
+
+    /// Feeds SSE payloads through a decoder the way the network layer does.
+    pub fn run(a: &dyn Adapter, events: &[Value]) -> (Reply, String) {
+        let mut d = a.decoder();
+        let mut r = Reply::default();
+        let mut shown = String::new();
+        for e in events {
+            if let Some(t) = d.event(e, &mut r).unwrap() {
+                shown.push_str(&t);
+            }
+        }
+        d.finish(&mut r);
+        (r, shown)
+    }
+}

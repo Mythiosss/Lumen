@@ -1,0 +1,12 @@
+{
+  "name": "lumen",
+  "version": "0.1.0",
+  "description": "Desktop chat client for Claude with your own API key",
+  "scripts": {
+    "start": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}
