@@ -97,6 +97,9 @@ Signing does not guarantee that SmartScreen stops warning on day one. It gives r
 | Name, icon, installer icon | "Lumen"; `icons/icon.ico` for the app and the NSIS installer |
 | Install location | NSIS: `%LOCALAPPDATA%\Programs\Lumen`, no administrator rights. MSI: `Program Files`, needs administrator rights |
 | Upgrade | Same identifier and install mode, so the NSIS installer replaces the existing installation. Upgrading 0.1.0 → 0.2.0 has not been tested by a person yet (see `docs/install.md`) |
+| Installer pages | Both installers use the Lintel panel and header and Lumen wording. NSIS: `src-tauri/nsis/` (Tauri `sidebarImage`, `headerImage`, `installerHooks`, custom English strings). MSI: `src-tauri/wix/` (Tauri `bannerPath`, `dialogImagePath` and a replacement `en-US.wxl` that overrides stock WixUI strings). The MSI keeps Tauri's WiX 3 `WixUI_InstallDir` dialog set; only images and text change. Checked page by page on real runs (2026-12-06): NSIS welcome, folder, progress, finish and uninstall; MSI welcome, folder, ready, progress, finish, maintenance, remove and done |
+| MSI limits | WixUI uses one closing page for install and removal, so it says "Lumen Setup is complete" rather than "installed". The Launch Lumen checkbox sits on a grey strip drawn by WixUI. The MSI always creates a desktop shortcut for all users (Tauri template). An MSI upgrade from 0.3.0 installed to `Program Files` even though 0.3.0 was in a custom folder (Tauri template behaviour, unchanged here) |
+| MSI upgrade | Tested 2026-12-06: the released 0.3.0 MSI, then the 0.3.1 MSI through its GUI. One Installed apps entry remained, at 0.3.1, and `%APPDATA%\app.lumen.desktop` was unchanged |
 | Mixing NSIS and MSI | They register separately, so both can end up installed. Documented: use one installer type |
 | User data | Settings, chats, memory notes and keys live outside the install folder and are kept on upgrade and uninstall |
-| Version | 0.3.0 in all four manifests, checked by `npm run test:config` |
+| Version | 0.3.1 in all four manifests, checked by `npm run test:config` |

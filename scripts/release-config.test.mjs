@@ -61,3 +61,13 @@ test('installer branding and wording files exist and are wired in', () => {
   // The uninstaller must not offer to delete keys it cannot delete, and data deletion stays opt-in.
   assert.match(read('src-tauri/nsis/hooks.nsh'), /never removed/);
 });
+
+test('MSI branding and wording files exist and are wired in', () => {
+  const w = conf.bundle.windows.wix;
+  for (const k of ['bannerPath', 'dialogImagePath']) assert.ok(fs.existsSync(path.join(root, 'src-tauri', w[k])), k);
+  const wxl = read(path.join('src-tauri', w.language['en-US'].localePath));
+  // Tauri's template needs its own strings in a replacement locale file, or light fails or shows ids.
+  for (const id of ['TauriLanguage', 'TauriCodepage', 'LaunchApp', 'DowngradeErrorMessage', 'PathEnvVarFeature', 'InstallAppFeature']) assert.match(wxl, new RegExp(`Id="${id}"`), id);
+  assert.ok(wxl.includes("WixUI_Font_Bigger}Welcome to Lumen"), "welcome title");
+  assert.match(wxl, /never removed/);
+});

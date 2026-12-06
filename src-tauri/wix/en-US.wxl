@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lumen's MSI wording. Replaces Tauri's default locale file (its first six strings are required by
+     Tauri's template) and overrides the stock WixUI strings so the pages match the NSIS installer. -->
+<WixLocalization Culture="en-us" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="TauriLanguage">1033</String>
+  <String Id="TauriCodepage">1252</String>
+  <String Id="LaunchApp">Launch Lumen</String>
+  <String Id="DowngradeErrorMessage">A newer version of Lumen is already installed.</String>
+  <String Id="PathEnvVarFeature">Add the install location of the Lumen executable to the PATH system environment variable. This allows the Lumen executable to be called from any location.</String>
+  <String Id="InstallAppFeature">Installs Lumen.</String>
+
+  <String Id="WelcomeDlgTitle">{\WixUI_Font_Bigger}Welcome to Lumen</String>
+  <String Id="WelcomeDlgDescription">Lumen is a desktop AI chat app that uses your own API keys. It installs for all users, so Windows asks for administrator permission. An existing Lumen is upgraded and your chats, settings and keys are kept.</String>
+  <String Id="ExitDialogTitle">{\WixUI_Font_Bigger}Lumen Setup is complete</String>
+  <!-- WixUI shows this page after both installing and removing, so the wording fits both. -->
+  <String Id="ExitDialogDescription">Click Finish to close Setup. After a new installation, add your first API key in Lumen under Settings, Connections.</String>
+  <String Id="MaintenanceWelcomeDlgTitle">{\WixUI_Font_Bigger}Lumen is already installed</String>
+  <String Id="MaintenanceTypeDlgTitle">{\WixUI_Font_Title}Remove Lumen</String>
+  <String Id="MaintenanceTypeDlgDescription">To update Lumen, run a newer Lumen installer instead.</String>
+  <String Id="MaintenanceWelcomeDlgDescription">Remove Lumen from this computer. Your chats, settings and attached files are kept. API keys are stored in Windows Credential Manager and are never removed by the installer.</String>
+  <String Id="VerifyReadyDlgRemoveText">Click Remove to uninstall Lumen. Your chats, settings and attached files in your user profile are kept, and API keys stay in Windows Credential Manager.</String>
+</WixLocalization>

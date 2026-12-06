@@ -145,7 +145,7 @@ Lumen provides prebuilt 64-bit Windows installers on the [GitHub Releases](https
    - **`Lumen_<version>_x64_en-US.msi` (MSI)** — Machine-wide installation, requires administrator privileges. Useful for shared or managed systems.
 3. *(Optional)* Verify the download against `SHA256SUMS.txt` from the same release using PowerShell:
    ```powershell
-   Get-FileHash .\Lumen_0.3.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Lumen_0.3.1_x64-setup.exe -Algorithm SHA256
    ```
 4. Run the downloaded installer and follow the setup steps.
    - Because the installers are **not code-signed**, Windows SmartScreen may display *"Windows protected your PC"*. Click **More info** → **Run anyway** only after confirming the installer came from `Mythiosss/Lumen` Releases and its SHA-256 hash matches.

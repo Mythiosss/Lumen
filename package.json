@@ -1,6 +1,6 @@
 {
   "name": "lumen",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Desktop AI chat app that uses your own API keys",
   "scripts": {
     "start": "tauri dev",

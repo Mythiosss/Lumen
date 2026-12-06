@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Lumen",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "identifier": "app.lumen.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -55,6 +55,15 @@
         "displayLanguageSelector": false,
         "languages": ["English"],
         "customLanguageFiles": { "English": "nsis/English.nsh" }
+      },
+      "wix": {
+        "bannerPath": "wix/banner.bmp",
+        "dialogImagePath": "wix/dialog.bmp",
+        "language": {
+          "en-US": {
+            "localePath": "wix/en-US.wxl"
+          }
+        }
       }
     }
   }

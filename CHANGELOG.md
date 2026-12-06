@@ -2,6 +2,14 @@
 
 All notable changes to Lumen. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-06
+
+Windows (x64). Installers are not code-signed, so Windows SmartScreen may still warn.
+
+### Fixed
+
+- **The MSI installer now matches the redesigned NSIS installer.** In 0.3.0 only the NSIS `.exe` was redesigned. The MSI still showed WiX's stock dialogs, because Tauri builds it from a separate WiX template that the NSIS settings don't reach. It now uses the same Lintel panel and header and Lumen wording on its welcome, folder, finish, maintenance and removal pages. Removal says chats, settings and files are kept and API keys stay in Windows Credential Manager. The MSI still installs for all users and needs administrator rights, as before.
+
 ## [0.3.0] - 2026-12-06
 
 Windows (x64) is the only tested platform. Installers are not code-signed, so Windows SmartScreen may still warn. Linux and macOS are not supported releases; CI for them exists but had not run when this was written.

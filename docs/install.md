@@ -20,7 +20,7 @@ Both are on the [Releases page](https://github.com/Mythiosss/Lumen/releases/late
 The release has a `SHA256SUMS.txt` file. In PowerShell, in the folder with the download:
 
 ```powershell
-Get-FileHash .\Lumen_0.3.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Lumen_0.3.1_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the line for that file in `SHA256SUMS.txt`. If it doesn't, delete the file and download it again.
