@@ -1,15 +1,15 @@
 # Platforms, installers and code signing
 
 - Date: 2026-12-06
-- Windows is the primary platform and the only one tested on a real machine. Linux and macOS are **not supported releases yet**: the CI workflow in `.github/workflows/ci.yml` is written for them, but it has not run (nothing has been pushed), and no one has used Lumen on either system.
+- Windows is the primary platform and the only one tested on a real machine. Linux and macOS are **not supported releases yet**: the CI workflow in `.github/workflows/ci.yml` builds, tests and bundles them on GitHub runners (it passed for v0.3.0 and v0.3.1), but no one has used Lumen on either system.
 
 ## Verification status
 
 | Platform | Compiles | Automated tests | VM-tested | Used on real hardware |
 |---|---|---|---|---|
-| Windows 11 x64 | Yes (local) | Yes (local, 2026-12-06: Rust 119, UI 40, config 6, e2e run 35, dialog 11, workspace 9, features 22, welcome 12) | No | Yes, by the maintainer (debug and release builds) |
-| Ubuntu 24.04 x64 | Not yet verified (CI written, not run) | Not yet verified | No | No |
-| macOS (Apple silicon) | Not yet verified (CI written, not run) | Not yet verified | No | No |
+| Windows 11 x64 | Yes (local) | Yes (local, 2026-12-06: Rust 119, UI 40, config 7, e2e run 35, dialog 11, workspace 9, features 22, welcome 12) | No | Yes, by the maintainer (debug and release builds) |
+| Ubuntu 24.04 x64 | Yes (CI) | Yes (CI: format, lint, Rust, UI and config tests; no e2e) | No | No |
+| macOS (Apple silicon) | Yes (CI) | Yes (CI: format, lint, Rust, UI and config tests; no e2e) | No | No |
 
 There is no Linux or macOS machine, VM, WSL or Docker on the development computer, so nothing for those systems was compiled or run locally.
 
@@ -33,7 +33,7 @@ There is no Linux or macOS machine, VM, WSL or Docker on the development compute
 | Web engine | WebView2 (Chromium) | Tested | WebKitGTK 4.1 | WKWebView |
 | CSS anchor positioning (`position-anchor`) for the model, title and context menus | Chromium supports it | Supported | Depends on the WebKitGTK version: older versions place these menus at the popover default position (centre of the window). **Risk, not yet verified.** | Supported from Safari 26 (macOS 26); older macOS versions have the same risk |
 | Popover API (`popover`) | Chromium | Supported | WebKitGTK 2.44 or newer | Safari 17 or newer |
-| Database | No SQLite yet: settings, chats and memory notes are JSON files (`docs/database.md` is a plan) | — | — | — |
+| Database | No SQLite yet: settings, chats and memory notes are JSON files (`docs/architecture/database.md` is a plan) | — | — | — |
 | Updates | None: Lumen does not update itself | Run the newer installer | Install the newer package | Replace the app |
 | End-to-end tests | `e2e/*.mjs` drive WebView2 over its DevTools port and use `cmdkey` | Run locally | Not possible with this harness (WebKitGTK has no DevTools port; it would need WebDriver) | Not possible: Apple's WebDriver does not cover WKWebView in apps |
 
@@ -96,7 +96,7 @@ Signing does not guarantee that SmartScreen stops warning on day one. It gives r
 |---|---|
 | Name, icon, installer icon | "Lumen"; `icons/icon.ico` for the app and the NSIS installer |
 | Install location | NSIS: `%LOCALAPPDATA%\Programs\Lumen`, no administrator rights. MSI: `Program Files`, needs administrator rights |
-| Upgrade | Same identifier and install mode, so the NSIS installer replaces the existing installation. Upgrading 0.1.0 → 0.2.0 has not been tested by a person yet (see `docs/install.md`) |
+| Upgrade | Same identifier and install mode, so the NSIS installer replaces the existing installation. Reinstalling over the same version keeps data (tested 2026-12-06); an NSIS update across versions has not been tested by a person yet (see `docs/install.md`) |
 | Installer pages | Both installers use the Lintel panel and header and Lumen wording. NSIS: `src-tauri/nsis/` (Tauri `sidebarImage`, `headerImage`, `installerHooks`, custom English strings). MSI: `src-tauri/wix/` (Tauri `bannerPath`, `dialogImagePath` and a replacement `en-US.wxl` that overrides stock WixUI strings). The MSI keeps Tauri's WiX 3 `WixUI_InstallDir` dialog set; only images and text change. Checked page by page on real runs (2026-12-06): NSIS welcome, folder, progress, finish and uninstall; MSI welcome, folder, ready, progress, finish, maintenance, remove and done |
 | MSI limits | WixUI uses one closing page for install and removal, so it says "Lumen Setup is complete" rather than "installed". The Launch Lumen checkbox sits on a grey strip drawn by WixUI. The MSI always creates a desktop shortcut for all users (Tauri template). An MSI upgrade from 0.3.0 installed to `Program Files` even though 0.3.0 was in a custom folder (Tauri template behaviour, unchanged here) |
 | MSI upgrade | Tested 2026-12-06: the released 0.3.0 MSI, then the 0.3.1 MSI through its GUI. One Installed apps entry remained, at 0.3.1, and `%APPDATA%\app.lumen.desktop` was unchanged |

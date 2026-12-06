@@ -1,9 +1,3 @@
-# --- Original rules (kept) ---
-node_modules/
-src-tauri/target/
-src-tauri/gen/
-/target
-
 # --- Rust / Cargo ---
 target/
 **/*.rs.bk
@@ -130,5 +124,6 @@ $RECYCLE.BIN/
 ._*
 .directory
 
-# Local build output
-/lumen.exe
+# --- Local build output ---
+# Binaries copied to the repository root for testing (such as a debug lumen.exe). Never commit these.
+/*.exe

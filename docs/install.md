@@ -49,7 +49,7 @@ choose **Test connection** and **Save**. The README's [Getting started](../READM
 ## Update
 
 Lumen does not update itself. Download the newer installer of the same type and run it over the installed version.
-Settings, chats and keys live outside the install folder, so an update should leave them in place. Updating from 0.1.0 to 0.2.0 by running the new installer over the old one has not been tested by a person yet. Settings from 0.1.0 are upgraded automatically, and a copy of the old file is kept as `settings.backup-v2.json`.
+Settings, chats and keys live outside the install folder, so an update should leave them in place. On 2026-12-06 these were checked on Windows 11 with the data folder unchanged afterwards: the 0.3.0 and 0.3.1 NSIS installers run again over the same version, and the 0.3.1 MSI over the released 0.3.0 MSI. An NSIS update from one version to the next, such as 0.1.0 to 0.2.0, has not been tested by a person yet. Settings from 0.1.0 are upgraded automatically, and a copy of the old file is kept as `settings.backup-v2.json`.
 
 ## Uninstall
 

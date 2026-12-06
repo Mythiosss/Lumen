@@ -1,6 +1,6 @@
 # ADR 0001: Technology stack and architecture
 
-- Status: accepted (2026-12-05). Hardening details are in docs/security.md, docs/contract.md, docs/database.md and docs/verification.md.
+- Status: accepted (2026-12-05). Hardening details are in docs/security.md, docs/architecture/contract.md, docs/architecture/database.md and docs/development/verification.md.
 - Date: 2026-12-05
 - Scope: what Lumen is built with, how it is organised, and how we get there from today's code
 

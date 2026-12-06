@@ -1,4 +1,4 @@
-// The chat view's command wrappers; see docs/contract.md. Settings uses the typed ui/src/lib/api.ts.
+// The chat view's command wrappers; see docs/architecture/contract.md. Settings uses the typed ui/src/lib/api.ts.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();

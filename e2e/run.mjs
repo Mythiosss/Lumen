@@ -1,6 +1,6 @@
 // End-to-end test: the real app (debug build) against mock OpenAI, Anthropic, Gemini and custom servers,
 // driven through WebView2's DevTools protocol with real key presses where keyboard behavior matters.
-// Windows only. See docs/verification.md for how to build and run it.
+// Windows only. See docs/development/verification.md for how to build and run it.
 // It refuses to run if Lumen data already exists, and deletes its own data and keys when done.
 import fs from 'node:fs';
 import os from 'node:os';

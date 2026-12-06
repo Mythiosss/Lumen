@@ -1,6 +1,6 @@
 ---
 name: Lumen
-description: A bring-your-own-key desktop chat client for Claude, in monochrome Geist precision.
+description: A bring-your-own-key, multi-provider desktop AI workspace, in monochrome Geist precision.
 colors:
   bg: "#ffffff"
   side: "#fafafa"
@@ -205,7 +205,7 @@ Lumen is a chat client that steps out of the way of the conversation. The struct
 
 Light and dark are equal citizens, both driven by `prefers-color-scheme` from one set of custom properties; every rule here holds in both. Color carries almost no decoration: ink is the only "brand color", blue is reserved for signal (links, focus, selection), and red only appears where something is destroyed or broken. Depth is tonal and hairline-first; the three floating layers (composer, menus, dialogs) get one soft shared shadow.
 
-The confirmed anti-reference is the warm cream, serif and terracotta look most AI chat tools ship. The mark is Lumen's own dot-with-two-arcs glyph, which also spins as the streaming loader.
+The confirmed anti-reference is the warm cream, serif and terracotta look most AI chat tools ship. The mark is Lintel (see `BRAND.md`), which also pulses as the streaming indicator.
 
 **Key Characteristics:**
 - Monochrome ink on white (or bone on near-black); no hue on any control fill except destructive red.
@@ -213,7 +213,7 @@ The confirmed anti-reference is the warm cream, serif and terracotta look most A
 - Geist Sans with stylistic set `ss01` everywhere; Geist Mono for code and model names.
 - Reading column of 768px, replies set at 15px / 1.75.
 - Tight radii (8px controls, 10px floating panels, 14px composer and bubble); pills only for starter chips.
-- Motion is small and functional: 150ms hover fades, a 220ms sidebar collapse, one orbiting loader.
+- Motion is small and functional: 150ms hover fades, a 220ms sidebar collapse, one pulsing streaming indicator (static under reduced motion).
 
 ## Colors
 
@@ -339,7 +339,7 @@ A 32px ink square with an up arrow (2.2px stroke); hover goes to Graphite Press.
 `card` fill, 1px Hairline border, 10px radius, 5px padding, Float shadow; items are 8px-radius rows with icon and label, Hover Wash on hover and keyboard focus. The model menu is 290px wide with name (600) and muted description per option and a check on the selected one.
 
 ### Reply Actions
-Copy and retry as 30px icon buttons under each assistant reply, followed by the mono model tag. They fade in (150ms) on hover, stay visible on the latest reply, and hide while streaming. While a reply streams, the mark orbits (1.6s) as the loader; it stops under reduced motion.
+Copy and retry as 30px icon buttons under each assistant reply, followed by the mono model tag. They fade in (150ms) on hover, stay visible on the latest reply, and hide while streaming. While a reply streams, the mark pulses (1.4s) as the loader; it stops under reduced motion.
 
 ## Do's and Don'ts
 
@@ -359,4 +359,4 @@ Copy and retry as 30px icon buttons under each assistant reply, followed by the 
 - **Don't** use decorative gradients; the only gradients are the `bg`-to-transparent scroll-edge fades.
 - **Don't** add shadows to rows, chips, bubbles or buttons.
 - **Don't** use Faint Grey for readable text; it is for disabled glyphs only.
-- **Don't** use Anthropic's name, logo or marks as Lumen's identity; the mark is the dot-with-two-arcs glyph.
+- **Don't** use any provider's name, logo or marks as Lumen's identity; the mark is Lintel.

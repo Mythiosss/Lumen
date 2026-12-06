@@ -19,8 +19,8 @@ Windows (x64) is the only tested platform. Installers are not code-signed, so Wi
 - **Windows installer (NSIS) redesign.** Lintel sidebar and header images, Lumen-specific welcome, finish and uninstall wording, and a Launch Lumen option on the finish page. Still per-user, no administrator rights, and no extra pages. The uninstaller keeps chats, settings and files unless its opt-in tickbox is ticked, and says API keys in Windows Credential Manager are never removed. Checked on a real installer run (all pages, silent install, reinstall and uninstall).
 - **In-app first-run welcome** for provider setup and preferences (separate from the installer), with an end-to-end test.
 - CI workflow for Windows, Ubuntu and macOS (not yet run at the time of writing) and `npm run test:config` release checks.
-- [docs/backlog.md](docs/backlog.md): workspace file editing, a Changes panel with diff viewer, approval modes and an environment panel are **not implemented**; they need tool calling in the provider adapters first.
-- **Experimental Memory** (off by default, Settings â†’ Experimental): short notes you save yourself, for every chat or for one project. Only notes that match a message are sent, within a token budget, and each reply lists the notes it used. Credential-like text is refused. See [docs/experimental.md](docs/experimental.md).
+- [docs/backlog.md](docs/backlog.md): workspace file editing, a Changes panel with diff viewer, approval modes and an environment panel are **not implemented**; they need a general tool layer (file and command tools with permissions) first.
+- **Experimental Memory** (off by default, Settings → Experimental): short notes you save yourself, for every chat or for one project. Only notes that match a message are sent, within a token budget, and each reply lists the notes it used. Credential-like text is refused. See [docs/experimental.md](docs/experimental.md).
 - **Experimental Sub-agents** (off by default): a model known to call tools may hand self-contained tasks to separate, tool-less requests through one `delegate` tool. Limits on count, concurrency, output, total tokens, time and rounds. Each run shows its status, result and usage, reported or estimated. Stop cancels them, and a missing sub-agent account fails instead of falling back to another one.
 - A **Jump to latest** button while scrolled up during a reply. Lumen keeps your reading position when you scroll up mid-stream. Copy buttons confirm, and code block headers stay visible while scrolling.
 - MIT [LICENSE](LICENSE).
@@ -99,8 +99,10 @@ These protections come from the project's own design and automated tests. No ind
 - No automatic updates; install newer releases over the existing installation.
 - Fireworks AI has no OpenAI-compatible model list in Lumen; model IDs must be entered manually.
 - Streaming capability is not reported by provider model lists and remains "Not known" unless set manually.
-- Conversations are stored in JSON (`conversations.json`); the planned SQLite storage migration (`docs/database.md`), MCP server support, and agent tools are not implemented yet.
+- Conversations are stored in JSON (`conversations.json`); the planned SQLite storage migration (`docs/architecture/database.md`), MCP server support, and agent tools are not implemented yet.
 - Manual human acceptance testing (including the real system file picker restore flow and live provider API calls) remains to be completed after release build verification; automated checks use local mock servers.
 
+[0.3.1]: https://github.com/Mythiosss/Lumen/releases/tag/v0.3.1
+[0.3.0]: https://github.com/Mythiosss/Lumen/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Mythiosss/Lumen/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Mythiosss/Lumen/releases/tag/v0.1.0

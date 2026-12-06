@@ -1,10 +1,25 @@
 # Unified workspace: audit, plan and screen specification (Stage A)
 
 - Date: 2026-12-05
-- Status: **proposal for owner review.** No code has changed.
+- Original status: proposal for owner review, written before any code changed.
+
+> **Historical document.** This is the 2026-12-05 plan for connections, accounts and the model picker, followed by reports of the stages as they were built that day. It is kept for its reasoning and is not updated. For how Lumen works now, read the [README](../../README.md), [integrations.md](../integrations.md), [workspace.md](../workspace.md), [experimental.md](../experimental.md) and [contract.md](contract.md). Open work is tracked only in [backlog.md](../backlog.md).
+>
+> **Status of the stages in section 3 (checked 2026-12-06):**
+>
+> | Stage | Status |
+> |---|---|
+> | B1 service and account label, B2 account-aware picker | Built (see "Stage B1 as built" and "Stage B2 as built" below) |
+> | E new presets | Built as "Stage C" below: Mistral AI, xAI, Cerebras |
+> | C model facts and their sources | Built, smaller than planned, as "Stage D" below |
+> | D Connections center (section 5) | Not built as specified. Settings → Connections and Settings → Models come from B1 and Stage D |
+> | F local-model health, G MCP, H agent runtime with file and terminal tools, I usage overview, J security audit | Not built. Listed in [backlog.md](../backlog.md) |
+>
+> Built later and not planned here: attachments, workspace folders, projects and chat folders (0.2.0); experimental Memory and Sub-agents, whose `delegate` tool is the only tool Lumen runs (0.3.0). Statements below such as "Lumen executes no tools" or "Lumen sends no images" were true on 2026-12-05.
+
 - Companion documents:
   - `docs/integrations.md`: the integration catalog.
-  - `docs/agent-runtime-feasibility.md`: the Claude subscription question, which stays blocked.
+  - `docs/architecture/agent-runtime-feasibility.md`: the Claude subscription question, which stays blocked.
 
 ## 1. What exists today (audit)
 
@@ -228,7 +243,7 @@ What keeps this manageable: one row per service at the top level, accounts behin
 
 ## Stage B1 closeout (2026-12-05)
 
-- **Confirmation-window test.** It failed at random steps because it sent OS-level SendKeys to whatever window was in front. Keys now go only to the confirmation page over DevTools, after checking it shows the expected dialog. The native file picker can't be driven without foreground keyboard input, so debug builds take `LUMEN_E2E_PICK`, and the real picker is a manual release check (docs/verification.md). Result: 11/11 checks in each of 5 consecutive runs. The protocol rules (duplicate, stale and wrong-window answers) have their own unit tests in `confirm.rs`.
+- **Confirmation-window test.** It failed at random steps because it sent OS-level SendKeys to whatever window was in front. Keys now go only to the confirmation page over DevTools, after checking it shows the expected dialog. The native file picker can't be driven without foreground keyboard input, so debug builds take `LUMEN_E2E_PICK`, and the real picker is a manual release check (docs/development/verification.md). Result: 11/11 checks in each of 5 consecutive runs. The protocol rules (duplicate, stale and wrong-window answers) have their own unit tests in `confirm.rs`.
 - **Downgrade.** Tested with the real pre-B1 build. It copies the schema 2 file to `settings.backup-v2.json`, warns, and saves schema 1 without `service` and `label`. Ids and keys survive, but names were silently replaced by defaults. Now, when Lumen loads a schema 1 file and such a copy exists, it takes the names back by account id and says so. It also keeps `settings.backup-v1.json` before upgrading a schema 1 file. Re-tested with the old build, plus a unit test. Accounts added while running the old version get default names.
 - **Security review.** A separate AI review pass found 8 issues (1 high). All are fixed and listed in docs/security.md.
 
@@ -255,7 +270,7 @@ Stage C: capability provenance and a per-account model catalog with last-checked
 
 ## Stage C as built (2026-12-05): provider ecosystem
 
-The owner's Stage C brief is the provider ecosystem, which is row **E** of the table in section 3 (row C there, capability provenance, was not part of it). B1/B2 **manual acceptance is still outstanding**; Stage C changed none of their code. The pre-release checklist in `docs/verification.md` still applies.
+The owner's Stage C brief is the provider ecosystem, which is row **E** of the table in section 3 (row C there, capability provenance, was not part of it). B1/B2 **manual acceptance is still outstanding**; Stage C changed none of their code. The pre-release checklist in `docs/development/verification.md` still applies.
 
 ### What the audit found
 The architecture already separates what the brief asks for: service (`Provider.service`), account (`Provider.id` + `label`), protocol (`Protocol` + one adapter each), endpoint (`base_url`/`endpoint`), auth (`AuthKind`), exact model ids, and credentials bound to account + destination (+ TLS setting). Every candidate that is worth adding now speaks a protocol Lumen already implements, so **no architecture change was needed**: no new protocol, adapter, auth kind or dependency.

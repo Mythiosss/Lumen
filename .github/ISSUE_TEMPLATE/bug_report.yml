@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Lumen doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems:** don't file them here, follow SECURITY.md instead.
+        Never paste API keys, tokens or private conversations. Remove them from logs and screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: Lumen version
+      description: Settings → About Lumen.
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and installer
+      placeholder: "Windows 11 24H2 x64, NSIS installer"
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model, if relevant
+      placeholder: "OpenAI (Responses API), gpt-5"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings → Connections
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs or screenshots
+      description: Optional. The network log is under Settings → Privacy & Security. Check it for secrets before pasting.

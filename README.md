@@ -29,6 +29,7 @@
   <a href="#provider-compatibility">Providers</a> ·
   <a href="#security-and-privacy">Security</a> ·
   <a href="#documentation">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="https://github.com/Mythiosss/Lumen/releases">Releases</a>
 </p>
 
@@ -137,7 +138,12 @@ Details: [docs/experimental.md](docs/experimental.md).
 
 ## Install (Windows)
 
-Lumen provides prebuilt 64-bit Windows installers on the [GitHub Releases](https://github.com/Mythiosss/Lumen/releases) page. Ordinary users do **not** need Rust or Node.js installed.
+The current release is **[0.3.1](https://github.com/Mythiosss/Lumen/releases/latest)** ([changelog](CHANGELOG.md)). Lumen provides prebuilt 64-bit Windows installers on the [GitHub Releases](https://github.com/Mythiosss/Lumen/releases) page. Ordinary users do **not** need Rust or Node.js installed.
+
+| Platform | Status |
+|---|---|
+| Windows 10/11 x64 | Supported. Installers are published with each release. Tested on Windows 11 only. |
+| Ubuntu 24.04, macOS (Apple silicon) | Not supported yet. CI builds and tests them, but no packages are published and nobody has used Lumen on them. See [docs/platforms.md](docs/platforms.md). |
 
 1. Open [Releases](https://github.com/Mythiosss/Lumen/releases/latest) (or browse all releases at [https://github.com/Mythiosss/Lumen/releases](https://github.com/Mythiosss/Lumen/releases)).
 2. Download one of the Windows x64 installers:
@@ -212,58 +218,49 @@ These protections reflect the project's architecture and automated test suite. *
 
 ## For developers
 
-Lumen is organized as a Cargo workspace with a Tauri 2 desktop shell and a Vite + Svelte 5 + TypeScript frontend:
+Lumen is a Cargo workspace with a Tauri 2 desktop shell and a Vite + Svelte 5 + TypeScript front end:
 
-- `crates/lumen-core/` — Pure Rust core (provider adapters, HTTP transport, credential store abstraction, settings/store persistence, validation). No Tauri dependency.
-- `src-tauri/` — Tauri 2 shell, IPC commands, tray/autostart integration, and isolated confirmation window.
-- `ui/` — Svelte 5 + TypeScript Settings center and confirmation UI, plus plain JS chat view (`ui/src/chat/`).
+- `crates/lumen-core/`: the Rust core (provider adapters, HTTP and streaming, credentials, storage, attachments and workspace search). No Tauri dependency.
+- `src-tauri/`: the Tauri 2 app, IPC commands, tray, the confirmation window and installer packaging.
+- `ui/`: the Svelte 5 Settings center and confirmation window, and the plain-JavaScript chat view (`ui/src/chat/`).
 
-### Prerequisites (Windows)
-
-- Node.js 22.18+
-- Rust stable toolchain (MSVC target) and Visual Studio Build Tools
-- Microsoft Edge WebView2
-
-### Build and test commands
+Quick start on Windows (Node.js 22.18+, Rust stable with the MSVC toolchain, Visual Studio Build Tools and WebView2):
 
 ```powershell
-npm install
-npm start                                            # Run Vite dev server + Tauri dev app
-npm run build                                        # Build production MSI and NSIS installers
+npm ci
+npm start              # Vite dev server + the Tauri app
+cargo test --workspace # Rust tests; also regenerates ui/src/lib/bindings/
+npm run check          # svelte-check, warnings are errors
+npm run test:ui        # UI unit tests
+npm run build          # release build and unsigned NSIS and MSI installers
 ```
 
-Verification suite:
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                               # Also regenerates TypeScript bindings in ui/src/lib/bindings/
-npm run check                                        # svelte-check (warnings treated as errors)
-npm run test:ui                                      # UI unit tests (node --test)
-```
-
-End-to-end tests require a debug build with WebView2 remote debugging enabled (see [docs/verification.md](docs/verification.md) for the exact `TAURI_CONFIG` invocation and cleanup rules; never distribute debug builds):
-
-```powershell
-node e2e/run.mjs <path-to-debug-lumen.exe>
-node e2e/dialog.mjs <path-to-debug-lumen.exe>
-node e2e/workspace.mjs <path-to-debug-lumen.exe>
-node e2e/welcome.mjs <path-to-debug-lumen.exe>
-```
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the full setup, every check including the end-to-end tests, coding guidelines and the pull request process.
 
 ## Documentation
 
-- [docs/install.md](docs/install.md) — Windows installation, verification, updates, and uninstallation
-- [docs/workspace.md](docs/workspace.md) — Attachments, workspace folders, projects and chat folders
-- [docs/integrations.md](docs/integrations.md) — Provider protocols, endpoints, and capability field mapping
-- [docs/security.md](docs/security.md) — Threat model, mitigations, and security review notes
-- [docs/verification.md](docs/verification.md) — Automated checks, end-to-end setup, and manual acceptance checklist
-- [docs/workspace-plan.md](docs/workspace-plan.md) — Architecture and stage roadmap
-- [docs/contract.md](docs/contract.md) — Frontend-to-Rust IPC contract
-- [docs/database.md](docs/database.md) — Planned SQLite conversation store design (not yet implemented)
-- [docs/decisions/0001-technology-stack.md](docs/decisions/0001-technology-stack.md) — Technology stack ADR
-- [CHANGELOG.md](CHANGELOG.md) — Release history and known limitations
-- [BRAND.md](BRAND.md) — Lintel symbol, wordmark, and icon usage rules
+The [documentation index](docs/README.md) lists every document. The main ones:
+
+- [docs/install.md](docs/install.md): Windows installation, verification, updates and uninstallation
+- [docs/workspace.md](docs/workspace.md): attachments, workspace folders, projects and chat folders
+- [docs/experimental.md](docs/experimental.md): the experimental Memory and Sub-agents features
+- [docs/integrations.md](docs/integrations.md): provider protocols, endpoints and capability field mapping
+- [docs/platforms.md](docs/platforms.md): platform status, installers and code signing
+- [docs/security.md](docs/security.md): threat model, mitigations and security review notes
+- [docs/architecture/](docs/README.md#architecture): IPC contract, technology stack decision, planned database and stage plans
+- [docs/development/verification.md](docs/development/verification.md): quality gates, end-to-end setup and manual acceptance checklist
+- [PRODUCT.md](PRODUCT.md): what Lumen is and is not, its capabilities and principles
+- [docs/backlog.md](docs/backlog.md): features that are not implemented yet
+- [CHANGELOG.md](CHANGELOG.md): release history and known limitations
+- [BRAND.md](BRAND.md): Lintel symbol, wordmark and icon rules
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and report security problems as described in [SECURITY.md](SECURITY.md), never with details in a public issue.
+
+## Translations
+
+This English README is the canonical version. No translations are available yet. Community translations are welcome through pull requests; see the [translation guide and progress tracker](docs/translations/README.md).
 
 ## License
 

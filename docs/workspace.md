@@ -85,7 +85,7 @@ Chat folders sort chats in the sidebar. They are separate from projects: a chat 
 - Click a folder to collapse or expand it; this is remembered. While searching, only folders with matching chats are shown, expanded.
 - Folders are listed A–Z. Two folders can't share a name in the menus: "Work" becomes "Work (2)". Names are cut to 60 characters.
 
-Menus open from buttons and work with the keyboard (arrow keys, Home, End, Enter, Escape). Drag and drop is not supported in 0.2.0, and folders can't be reordered by hand or nested.
+Menus open from buttons and work with the keyboard (arrow keys, Home, End, Enter, Escape). Chats can't be dragged between folders, and folders can't be reordered by hand or nested.
 
 ## Data and compatibility
 
