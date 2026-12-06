@@ -15,6 +15,8 @@ const shots = process.argv[3];
 assert(exe && fs.existsSync(exe), 'usage: node e2e/dialog.mjs <path to debug lumen.exe> [screenshot folder]');
 // A temp data folder (debug builds read LUMEN_E2E_DATA_DIR), so a real Lumen install is never touched.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-data-'));
+// Its own WebView2 profile too: a Lumen the person has open would otherwise absorb this window and its debug port.
+const web = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-webview-'));
 assert(!fs.existsSync(path.join(dir, 'settings.json')), `refusing to run: ${dir} already has Lumen settings`);
 // Lumen's entries in Windows Credential Manager; entries that exist before the run are never touched.
 const lumenCreds = () => spawnSync('cmdkey', ['/list'], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.match(/target=(provider:\S+\.app\.lumen\.desktop)/)?.[1]).filter(Boolean);
@@ -45,7 +47,7 @@ async function attach(target) {
 }
 
 const restoreFile = path.join(os.tmpdir(), `lumen-restore-${process.pid}.json`);
-const env = { ...process.env, LUMEN_E2E_PICK: restoreFile, LUMEN_E2E_DATA_DIR: dir }; // debug builds: the open-file picker returns this file
+const env = { ...process.env, LUMEN_E2E_PICK: restoreFile, LUMEN_E2E_DATA_DIR: dir, WEBVIEW2_USER_DATA_FOLDER: web }; // debug builds: the open-file picker returns this file
 delete env.LUMEN_E2E_CONFIRM;
 const app = spawn(exe, [], { env, stdio: 'ignore' });
 const exited = new Promise((r) => app.on('exit', (code) => r(code)));
@@ -337,6 +339,7 @@ try {
   fs.rmSync(restoreFile, { force: true });
   await wait(1500);
   fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(web, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 // The flow removes its key through the app; anything left (a failed run) is deleted here and reported.
 const left = lumenCreds().filter((t) => !credsBefore.has(t));

@@ -79,7 +79,40 @@ export async function startMock(port = 0) {
       if (url.pathname.startsWith('/lo/')) {
         if (url.pathname.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"data":[{"id":"vision-test"},{"id":"text-test"}]}'); }
         const send = sse(res);
-        return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }); send('[DONE]'); res.end(); });
+        const finish = () => { send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }); send('[DONE]'); res.end(); };
+        // Experimental Sub-agents (e2e/features.mjs). A sub-agent request has its own system prompt and no tools.
+        const sys = call.body.messages?.[0]?.role === 'system' ? String(call.body.messages[0].content) : '';
+        if (sys.startsWith('You are a sub-agent')) {
+          const task = JSON.stringify(call.body.messages.at(-1));
+          const answer = () => { send({ choices: [{ index: 0, delta: { content: 'Sub-agent finding: looks fine.' } }] }); send({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 21, completion_tokens: 6 } }); send('[DONE]'); res.end(); };
+          return task.includes('slow task') ? setTimeout(answer, 8000) : answer();
+        }
+        const offered = (call.body.tools || []).some((t) => t.function?.name === 'delegate');
+        if (offered && last?.role === 'tool') {
+          const got = call.body.messages.filter((m) => m.role === 'tool').map((m) => m.content).join(' | ');
+          send({ choices: [{ index: 0, delta: { content: `Final answer using: ${got}` } }] });
+          return finish();
+        }
+        const n = Number(asked.match(/delegate please x(\d)/)?.[1] || (asked.includes('delegate slow') ? 1 : 0));
+        if (offered && n) {
+          send({ choices: [{ index: 0, delta: { content: 'Let me ask for a second look.' } }] });
+          for (let i = 0; i < n; i++) {
+            const args = JSON.stringify({ task: asked.includes('delegate slow') ? 'slow task' : `Review part ${i + 1}`, context: `fn part_${i + 1}() {}` });
+            send({ choices: [{ index: 0, delta: { tool_calls: [{ index: i, id: `call_${calls.length}_${i}`, type: 'function', function: { name: 'delegate', arguments: args } }] } }] });
+          }
+          send({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+          send('[DONE]');
+          return res.end();
+        }
+        // "long please": prose, a 120-line code block and more prose, in about 200 small deltas (e2e/features.mjs).
+        if (asked.includes('long please')) {
+          const lines = Array.from({ length: 120 }, (_, i) => `    line_${i} = compute(${i})  # keep   spacing\n`);
+          const parts = ['Here is a long answer.\n\n', ...Array(30).fill('Some prose before the code. '), '\n\n```python\ndef main():\n', ...lines, '```\n\n', ...Array(40).fill('More prose after the code. '), 'The end.'];
+          let i = 0;
+          const t = setInterval(() => (i < parts.length ? send({ choices: [{ index: 0, delta: { content: parts[i++] } }] }) : (clearInterval(t), finish())), 50);
+          return;
+        }
+        return drip(text, (t) => send({ choices: [{ index: 0, delta: { content: t } }] }), finish);
       }
       res.writeHead(404); res.end();
     });

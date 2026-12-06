@@ -25,6 +25,9 @@ window.api = {
   deleteChat: (id) => invoke('chat_delete', { id }),
   newWindow: () => invoke('window_new'),
   copy: (text) => navigator.clipboard.writeText(text),
+  memorySave: (memory) => invoke('memory_save', { memory }),
+  // Experimental Sub-agents: the runs of the reply being written, each time one changes.
+  onAgents: (fn) => listen('chat:agents', (e) => fn(e.payload.convId, e.payload.agents)),
   onDelta: (fn) => listen('chat:delta', (e) => fn(e.payload.convId, e.payload.delta)),
   // Changes made in another window; this window's own changes are already applied.
   onChanged: (fn) => listen('lumen:changed', (e) => e.payload.source !== win.label && fn(e.payload.what)),

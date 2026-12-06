@@ -83,6 +83,10 @@ impl Adapter for Gemini {
         if !g.is_empty() {
             b["generationConfig"] = Value::Object(g);
         }
+        if !req.tools.is_empty() {
+            let decls: Vec<Value> = req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "parameters": t.schema})).collect();
+            b["tools"] = json!([{"functionDeclarations": decls}]);
+        }
         merge_extra(&mut b, &s.extra);
         b
     }
@@ -202,6 +206,7 @@ mod tests {
         let s = sampling();
         let msgs = convo();
         let req = ChatRequest {
+            tools: &[],
             model: "gem-x",
             system: "Sys",
             messages: &msgs,

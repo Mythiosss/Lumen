@@ -14,6 +14,8 @@ const shots = process.argv[3];
 assert(exe && fs.existsSync(exe), 'usage: node e2e/run.mjs <path to debug lumen.exe> [screenshot folder]');
 // A temp data folder (debug builds read LUMEN_E2E_DATA_DIR), so a real Lumen install is never touched.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-data-'));
+// Its own WebView2 profile too: a Lumen the person has open would otherwise absorb this window and its debug port.
+const web = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-webview-'));
 assert(!fs.existsSync(path.join(dir, 'settings.json')), `refusing to run: ${dir} already has Lumen settings`);
 // Lumen's entries in Windows Credential Manager. Entries that exist before the run are never touched.
 const lumenCreds = () => spawnSync('cmdkey', ['/list'], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.match(/target=(provider:\S+\.app\.lumen\.desktop)/)?.[1]).filter(Boolean);
@@ -32,7 +34,7 @@ const stopApp = async (child) => {
 };
 const launch = async () => {
   assert(!(await portOpen()), 'port 9223 is already in use; close other debug sessions first');
-  const child = spawn(exe, [], { env: { ...process.env, LUMEN_E2E_CONFIRM: 'yes', LUMEN_E2E_DATA_DIR: dir }, stdio: 'ignore' });
+  const child = spawn(exe, [], { env: { ...process.env, LUMEN_E2E_CONFIRM: 'yes', LUMEN_E2E_DATA_DIR: dir, WEBVIEW2_USER_DATA_FOLDER: web }, stdio: 'ignore' });
   let target;
   for (let t = 0; t < 120 && !target; t++) { await wait(500); try { target = (await (await fetch('http://127.0.0.1:9223/json/list')).json()).find((p) => p.type === 'page'); } catch {} }
   assert(target, 'the app did not open a debuggable window (was it built with the e2e TAURI_CONFIG?)');
@@ -152,11 +154,16 @@ let code = 0;
 try {
   [app] = await launch().then(async ([child, target]) => { await connect(target); return [child]; });
 
-  await step('first run: Geist font, and Settings opens on Providers with an empty state', async () => {
-    await until(`document.readyState === 'complete' && !!window.lumenSettings && ${DLG}?.open`, 20000);
+  await step('first run: Geist font, the welcome shows, and "Set up later" is remembered without opening Settings', async () => {
+    await until(`document.readyState === 'complete' && !!window.lumenSettings && !!document.querySelector('dialog.welcome')?.open`, 20000);
     assert.strictEqual(await js(`getComputedStyle(document.body).fontFamily.includes('Geist')`), true);
-    assert.strictEqual(await js(`document.querySelector('.s-head h3').textContent`), 'Connections');
-    // The dialog opens before settings finish loading ("Loading settings…"), so wait for the list.
+    assert.strictEqual(await js(`document.getElementById('w-title').textContent`), 'Welcome to Lumen');
+    await shot('e2e-welcome.png');
+    await clickText('Set up later', 'dialog.welcome');
+    await until(`!document.querySelector('dialog.welcome').open`);
+    await until(`window.api.bootstrap().then((b) => b.settings.general.onboarding === 'skipped')`);
+    assert.strictEqual(await js(`${DLG}?.open ?? false`), false, 'skipping does not push the person into Settings');
+    await openSettings('providers');
     await until(`document.querySelector('.s-body')?.textContent.includes('No connections yet')`, 5000);
     await shot('e2e-settings-empty.png');
   });
@@ -191,7 +198,7 @@ try {
     const r = await js(`(() => { const r = ${DLG}.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()`);
     assert(r[0] >= 0 && r[1] <= r[2], `dialog ${r} must fit the window`);
     const names = await js(`[...document.querySelectorAll('.s-nav button')].map((b) => b.dataset.section)`);
-    assert.strictEqual(names.length, 12);
+    assert.strictEqual(names.length, 13);
     for (const s of names) {
       await js(`(document.querySelector('[data-section=${s}]').click(), 1)`);
       await until(`document.querySelector('[data-section=${s}]').getAttribute('aria-current') === 'page' && !document.querySelector('.s-state')`);
@@ -823,6 +830,7 @@ try { ws.close(); } catch {}
 if (app) await stopApp(app);
 server.close();
 fs.rmSync(dir, { recursive: true, force: true });
+fs.rmSync(web, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 const left = lumenCreds().filter((t) => !credsBefore.has(t));
 if (left.length) {
   console.error('FAIL the app left credential store entries behind (removed now):', left);

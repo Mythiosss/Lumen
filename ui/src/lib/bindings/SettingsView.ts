@@ -3,6 +3,7 @@ import type { Appearance } from "./Appearance";
 import type { Behavior } from "./Behavior";
 import type { ChatFolder } from "./ChatFolder";
 import type { ChatSort } from "./ChatSort";
+import type { Experimental } from "./Experimental";
 import type { General } from "./General";
 import type { ModelRef } from "./ModelRef";
 import type { Privacy } from "./Privacy";
@@ -30,4 +31,8 @@ chatFolders: Array<ChatFolder>, chatSort: ChatSort,
 /**
  * Chat folder ids shown collapsed in the sidebar.
  */
-collapsedFolders: Array<string>, };
+collapsedFolders: Array<string>, 
+/**
+ * Off-by-default features that may change or go away.
+ */
+experimental: Experimental, };

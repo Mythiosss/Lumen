@@ -29,7 +29,7 @@ pub struct Pending {
 /// Unsent files stay this long before garbage collection may remove them.
 pub const GRACE_MS: u64 = 24 * 60 * 60 * 1000;
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("{:x}{n:x}", lumen_core::net::now_ms())
@@ -393,6 +393,12 @@ pub async fn project_delete(
         for c in st.convs.iter_mut().filter(|c| c.project == id) {
             c.project.clear();
         }
+        // The project's Memory notes go with it, so they can never reach another chat.
+        let before = st.memories.len();
+        st.memories.retain(|m| m.project != id);
+        if st.memories.len() != before {
+            st.save_memories()?;
+        }
         st.save_settings()?;
         st.save_convs()?;
         changed(&app, window.label(), "all");
@@ -481,7 +487,7 @@ pub async fn context_info(
     dirs: Vec<String>,
     refresh: bool,
 ) -> Res<Value> {
-    let (folders, project, off, sources, instruction_files) = {
+    let (folders, project, off, sources, instruction_files, memory) = {
         let st = state.store.lock().unwrap();
         let conv = st.convs.iter().find(|c| c.id == conv_id);
         let project = conv.map(|c| c.project.clone()).unwrap_or(project);
@@ -503,6 +509,12 @@ pub async fn context_info(
             conv.is_some_and(|c| c.workspace_off),
             sources,
             proj.is_none_or(|p| p.instruction_files),
+            {
+                let mem = &st.settings.experimental.memory;
+                let count = |s| lumen_core::memory::in_scope(&st.memories, &project).filter(|m| m.scope == s).count();
+                json!({"enabled": mem.enabled, "global": count(lumen_core::memory::Scope::Global),
+                    "project": count(lumen_core::memory::Scope::Project), "budget": mem.budget_tokens})
+            },
         )
     };
     let cache = state.cache.clone();
@@ -524,6 +536,7 @@ pub async fn context_info(
         "workspaceOff": off,
         "instructionFiles": instruction_files,
         "lastSources": sources,
+        "memory": memory,
     }))
 }
 

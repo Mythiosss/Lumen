@@ -20,6 +20,7 @@
   <a href="https://github.com/Mythiosss/Lumen/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/Mythiosss/Lumen"></a>
   <a href="https://github.com/Mythiosss/Lumen/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/Mythiosss/Lumen"></a>
   <a href="https://github.com/Mythiosss/Lumen/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/Mythiosss/Lumen"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
 <p align="center">
@@ -118,6 +119,13 @@ Facts that a provider does not report and the user has not set are displayed exp
 
 Details: [docs/workspace.md](docs/workspace.md).
 
+### Experimental (off by default)
+
+- **Memory:** short notes you save, for every chat or for one project. Lumen sends only the notes that match a message, within a token budget, and shows which ones each reply used.
+- **Sub-agents:** a model known to call tools can hand a self-contained task to a separate, tool-less request. Limits, cancellation and per-run usage are all visible, and Lumen never switches accounts on its own.
+
+Details: [docs/experimental.md](docs/experimental.md).
+
 ### Conversation experience
 
 - Streaming replies rendered as sanitized Markdown (`marked` + `DOMPurify`) with syntax-labelled code blocks and one-click copy.
@@ -137,7 +145,7 @@ Lumen provides prebuilt 64-bit Windows installers on the [GitHub Releases](https
    - **`Lumen_<version>_x64_en-US.msi` (MSI)** — Machine-wide installation, requires administrator privileges. Useful for shared or managed systems.
 3. *(Optional)* Verify the download against `SHA256SUMS.txt` from the same release using PowerShell:
    ```powershell
-   Get-FileHash .\Lumen_0.2.0_x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\Lumen_0.3.0_x64-setup.exe -Algorithm SHA256
    ```
 4. Run the downloaded installer and follow the setup steps.
    - Because the installers are **not code-signed**, Windows SmartScreen may display *"Windows protected your PC"*. Click **More info** → **Run anyway** only after confirming the installer came from `Mythiosss/Lumen` Releases and its SHA-256 hash matches.
@@ -240,6 +248,7 @@ End-to-end tests require a debug build with WebView2 remote debugging enabled (s
 node e2e/run.mjs <path-to-debug-lumen.exe>
 node e2e/dialog.mjs <path-to-debug-lumen.exe>
 node e2e/workspace.mjs <path-to-debug-lumen.exe>
+node e2e/welcome.mjs <path-to-debug-lumen.exe>
 ```
 
 ## Documentation
@@ -258,8 +267,8 @@ node e2e/workspace.mjs <path-to-debug-lumen.exe>
 
 ## License
 
-This repository does not currently include a `LICENSE` file and is **not** distributed under an explicit open-source license. Contact the repository owner before reusing or redistributing the source code.
+Lumen is open-source software released under the MIT License. You may use, copy, modify and distribute it under the terms of that license. See [LICENSE](LICENSE) for the full text.
 
-Third-party assets and dependencies include Geist and Geist Mono fonts by Vercel (SIL Open Font License, `ui/public/fonts/OFL-Geist.txt`), `marked` (MIT) and `DOMPurify` (Apache-2.0) in `ui/public/vendor/`, Lucide icons (ISC, `ui/public/icons/LICENSE-Lucide.txt`), Tauri (MIT or Apache-2.0) and Svelte (MIT).
+The MIT License covers Lumen's own code. Bundled third-party assets and dependencies keep their own licenses, and the AI services you connect to have their own terms. Third-party assets and dependencies include Geist and Geist Mono fonts by Vercel (SIL Open Font License, `ui/public/fonts/OFL-Geist.txt`), `marked` (MIT) and `DOMPurify` (Apache-2.0) in `ui/public/vendor/`, Lucide icons (ISC, `ui/public/icons/LICENSE-Lucide.txt`), Tauri (MIT or Apache-2.0) and Svelte (MIT).
 
 Lumen is an independent project and is not affiliated with OpenAI, Anthropic, Google, Mistral AI, xAI, or any other model provider.

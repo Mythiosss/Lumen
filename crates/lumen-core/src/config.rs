@@ -37,6 +37,70 @@ pub struct Settings {
     pub chat_sort: ChatSort,
     /// Chat folder ids shown collapsed in the sidebar.
     pub collapsed_folders: Vec<String>,
+    /// Off-by-default features that may change or go away.
+    pub experimental: Experimental,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct Experimental {
+    pub memory: MemoryCfg,
+    pub subagents: SubagentCfg,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct MemoryCfg {
+    pub enabled: bool,
+    /// Most notes sent with one request.
+    pub max_notes: u32,
+    /// Estimated tokens the notes may use in one request.
+    pub budget_tokens: u32,
+}
+
+impl Default for MemoryCfg {
+    fn default() -> Self {
+        MemoryCfg {
+            enabled: false,
+            max_notes: 6,
+            budget_tokens: 400,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct SubagentCfg {
+    pub enabled: bool,
+    /// The model sub-agents use. Empty means the chat's own account and model.
+    pub model: ModelRef,
+    /// Sub-agents one reply may start.
+    pub max_per_reply: u32,
+    /// Sub-agents running at the same time.
+    pub max_concurrent: u32,
+    /// Output tokens one sub-agent may write.
+    pub max_tokens: u32,
+    /// Estimated input plus output tokens all of one reply's sub-agents may use together.
+    pub max_total_tokens: u32,
+    /// Seconds one sub-agent may run.
+    pub timeout_secs: u32,
+}
+
+impl Default for SubagentCfg {
+    fn default() -> Self {
+        SubagentCfg {
+            enabled: false,
+            model: ModelRef::default(),
+            max_per_reply: 2,
+            max_concurrent: 2,
+            max_tokens: 1500,
+            max_total_tokens: 8000,
+            timeout_secs: 90,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -58,6 +122,7 @@ impl Default for Settings {
             chat_folders: vec![],
             chat_sort: ChatSort::default(),
             collapsed_folders: vec![],
+            experimental: Experimental::default(),
         }
     }
 }
@@ -163,6 +228,20 @@ pub struct General {
     pub start_page: StartPage,
     pub new_chat_model: NewChatModel,
     pub enter_sends: bool,
+    /// Where the first-run welcome stands. Only a fresh install with no connection sees it.
+    pub onboarding: Onboarding,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Onboarding {
+    /// Not finished or skipped yet.
+    #[default]
+    New,
+    /// "Set up later": the welcome isn't shown again; Settings → General can reopen it.
+    Skipped,
+    Done,
 }
 
 impl Default for General {
@@ -175,6 +254,7 @@ impl Default for General {
             start_page: StartPage::New,
             new_chat_model: NewChatModel::Default,
             enter_sends: true,
+            onboarding: Onboarding::New,
         }
     }
 }
@@ -644,6 +724,15 @@ impl ModelCfg {
             .map(|f| f.value)
     }
 
+    /// Whether the model calls tools: the user's value, else the reported one. `None` is not known.
+    pub fn tools(&self) -> Option<bool> {
+        self.own
+            .tools
+            .as_ref()
+            .or(self.facts.tools.as_ref())
+            .map(|f| f.value)
+    }
+
     /// Moves a context saved without a source into `facts` and mirrors the current value back.
     fn fill_facts(&mut self) {
         if let Some(n) = self.context.filter(|n| (1..=MAX_CONTEXT).contains(n)) {
@@ -924,6 +1013,19 @@ impl Settings {
         let a = &mut self.appearance;
         a.font_size = a.font_size.clamp(12, 22);
         a.ui_scale = a.ui_scale.clamp(80, 150);
+        // Settings from before the welcome existed: anyone with a connection has already set up.
+        if self.general.onboarding == Onboarding::New && !self.providers.is_empty() {
+            self.general.onboarding = Onboarding::Done;
+        }
+        let m = &mut self.experimental.memory;
+        m.max_notes = m.max_notes.clamp(1, 20);
+        m.budget_tokens = m.budget_tokens.clamp(50, 4000);
+        let x = &mut self.experimental.subagents;
+        x.max_per_reply = x.max_per_reply.clamp(1, 4);
+        x.max_concurrent = x.max_concurrent.clamp(1, x.max_per_reply);
+        x.max_tokens = x.max_tokens.clamp(100, 8000);
+        x.max_total_tokens = x.max_total_tokens.clamp(500, 64000);
+        x.timeout_secs = x.timeout_secs.clamp(10, 600);
         self.shortcuts
             .retain(|k, _| default_shortcuts().contains_key(k.as_str()));
         if self.behavior.params.validate().is_err() {
@@ -1264,6 +1366,24 @@ mod tests {
         assert!(!bad(
             |p| p.endpoint = "https://x.example/models/{model}:go".into()
         ));
+    }
+
+    #[test]
+    fn welcome_shows_only_for_a_fresh_install_and_keeps_a_skip() {
+        // A settings file from before the welcome existed, with a connection: already set up.
+        let old = serde_json::json!({"version": 3, "general": {"enterSends": false}, "providers": [{"id": "p1", "name": "OpenAI"}]});
+        let mut s: Settings = serde_json::from_value(old).unwrap();
+        s.normalize();
+        assert_eq!(s.general.onboarding, Onboarding::Done);
+        assert!(!s.general.enter_sends, "other settings are untouched");
+        let mut fresh = Settings::default();
+        fresh.normalize();
+        assert_eq!(fresh.general.onboarding, Onboarding::New);
+        let mut skipped: Settings =
+            serde_json::from_value(serde_json::json!({"general": {"onboarding": "skipped"}}))
+                .unwrap();
+        skipped.normalize();
+        assert_eq!(skipped.general.onboarding, Onboarding::Skipped);
     }
 
     #[test]

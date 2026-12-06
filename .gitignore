@@ -129,3 +129,6 @@ $RECYCLE.BIN/
 .DS_Store
 ._*
 .directory
+
+# Local build output
+/lumen.exe

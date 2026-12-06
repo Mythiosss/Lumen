@@ -3,13 +3,15 @@
 
 use crate::confirm::{self, Ask};
 use lumen_core::adapters::ModelInfo;
+use lumen_core::agents;
 use lumen_core::api::{
     self, About, Bootstrap, Credentials, DataInfo, FileInfo, ProviderSaved, ProvidersChanged,
     SettingsView, Tone,
 };
-use lumen_core::chat::{ChatRequest, Message, Role};
+use lumen_core::chat::{ChatRequest, Message, Part, Role};
 use lumen_core::config::{ModelRef, Params, Provider, Settings};
 use lumen_core::engine;
+use lumen_core::memory;
 use lumen_core::net::{self, now_ms, Conn, Step};
 use lumen_core::presets;
 use lumen_core::secrets::{self, CredentialStore, Secret, SecretInput};
@@ -516,15 +518,55 @@ pub async fn chat_send(
         sources = s;
         notes.extend(n);
     }
+    // Experimental Memory: only notes relevant to this message, from this chat's scope, within budget.
+    let picked = settings.experimental.memory.enabled.then(|| {
+        let m = &settings.experimental.memory;
+        let st = state.store.lock().unwrap();
+        memory::retrieve(
+            &st.memories,
+            &conv.project,
+            &text,
+            m.max_notes as usize,
+            m.budget_tokens as u64,
+        )
+    });
+    let remembered = picked.as_ref().map(|x| x.refs.clone()).unwrap_or_default();
+    if let Some(x) = picked.filter(|x| !x.block.is_empty()) {
+        block = x.block + &block;
+    }
     engine::add_context(&mut request, &block);
     let has_data = engine::has_file_content(&history, &block);
     let mut prepared = engine::prepare(&settings, &p, &model, &conv, request, &Params::default());
+    // Rules lead, in this order: data, memory, then the user's own instructions.
+    let mut rules = vec![];
     if has_data {
-        prepared.system = if prepared.system.is_empty() {
-            engine::DATA_RULE.to_string()
-        } else {
-            format!("{}\n\n{}", engine::DATA_RULE, prepared.system)
-        };
+        rules.push(engine::DATA_RULE);
+    }
+    if !remembered.is_empty() {
+        rules.push(memory::MEMORY_RULE);
+    }
+    if !rules.is_empty() {
+        rules.push(prepared.system.as_str());
+        prepared.system = rules
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
+    // Experimental Sub-agents: offered only when the model is known to call tools.
+    let delegate = crate::experimental::subagents_usable(&settings, &p, &model).is_ok();
+    let tools = if delegate {
+        vec![agents::tool()]
+    } else {
+        vec![]
+    };
+    if delegate {
+        let rule = agents::primary_rule(&settings.experimental.subagents);
+        prepared.system = [prepared.system.as_str(), rule.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
     }
     let secret = match secrets::for_request(state.creds.as_ref(), &p) {
         Ok(s) => s,
@@ -536,13 +578,6 @@ pub async fn chat_send(
         prepared.resolved.timeout,
         prepared.resolved.retries,
     );
-    let req = ChatRequest {
-        model: &model,
-        system: &prepared.system,
-        messages: &prepared.messages,
-        sampling: &prepared.resolved.sampling,
-        stream: prepared.resolved.stream,
-    };
     let (tx, mut stop) = oneshot::channel();
     state.running.lock().unwrap().insert(conv_id.clone(), tx);
     let label = window.label().to_string();
@@ -553,13 +588,114 @@ pub async fn chat_send(
             json!({"convId": conv_id, "delta": delta}),
         );
     };
-    let result = conn.chat(&req, &emit, &mut stop).await;
-    state.running.lock().unwrap().remove(&conv_id);
-    let reply = match result {
-        Ok(Some(r)) => r,
-        Ok(None) => return Ok(json!({"aborted": true})),
-        Err(e) => return Ok(json!({"error": e})),
+    let mut msgs = prepared.messages.clone();
+    let mut runs: Vec<agents::AgentRun> = vec![];
+    let mut earlier: Vec<Part> = vec![]; // text the user already saw in rounds before the last
+    let mut usage = lumen_core::chat::Usage::default();
+    let mut capped = false;
+    let mut round = 0;
+    let mut reply = loop {
+        round += 1;
+        let req = ChatRequest {
+            tools: &tools,
+            model: &model,
+            system: &prepared.system,
+            messages: &msgs,
+            sampling: &prepared.resolved.sampling,
+            stream: prepared.resolved.stream,
+        };
+        let r = match conn.chat(&req, &emit, &mut stop).await {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                state.running.lock().unwrap().remove(&conv_id);
+                return Ok(json!({"aborted": true}));
+            }
+            Err(e) => {
+                state.running.lock().unwrap().remove(&conv_id);
+                return Ok(json!({"error": e}));
+            }
+        };
+        for (sum, n) in [
+            (&mut usage.input, r.usage.input),
+            (&mut usage.output, r.usage.output),
+        ] {
+            if let Some(n) = n {
+                *sum = Some(sum.unwrap_or(0) + n);
+            }
+        }
+        let calls = r.parts.iter().any(|x| matches!(x, Part::ToolCall { .. }));
+        if !delegate || !calls {
+            break r;
+        }
+        if round >= agents::MAX_ROUNDS {
+            capped = true;
+            break r;
+        }
+        let spent: u64 = runs
+            .iter()
+            .filter(|x| x.state != agents::AgentState::Refused)
+            .map(|x| x.charged())
+            .sum();
+        let started = runs
+            .iter()
+            .filter(|x| x.state != agents::AgentState::Refused)
+            .count();
+        let mut new = agents::plan(
+            &r.parts,
+            &settings.experimental.subagents,
+            &p.id,
+            &model,
+            started,
+            spent,
+        );
+        let show = |now: &[agents::AgentRun]| {
+            let all: Vec<_> = runs.iter().chain(now.iter()).cloned().collect();
+            crate::experimental::agents_event(&app, &label, &conv_id, &all);
+        };
+        let done = crate::experimental::run_agents(
+            &state, &settings, &p, &model, &mut new, &mut stop, &show,
+        )
+        .await;
+        if !done {
+            state.running.lock().unwrap().remove(&conv_id);
+            return Ok(json!({"aborted": true}));
+        }
+        let mut results = agents::unknown_calls(&r.parts);
+        results.extend(new.iter().map(|x| {
+            let (content, is_error) = x.tool_result();
+            Part::ToolResult {
+                id: x.id.clone(),
+                name: agents::TOOL_NAME.into(),
+                content,
+                is_error,
+            }
+        }));
+        runs.extend(new);
+        if !r.text().is_empty() {
+            earlier.push(Part::Text {
+                text: r.text() + "\n\n",
+            });
+            emit("\n\n");
+        }
+        msgs.push(Message {
+            role: Role::Assistant,
+            parts: r.parts,
+            ..Default::default()
+        });
+        msgs.push(Message {
+            role: Role::User,
+            parts: results,
+            ..Default::default()
+        });
     };
+    state.running.lock().unwrap().remove(&conv_id);
+    if delegate {
+        // Only what the user reads is kept: tool calls and results stay out of the saved chat.
+        reply.parts.retain(|x| !matches!(x, Part::ToolCall { .. }));
+        earlier.append(&mut reply.parts);
+        reply.parts = earlier;
+        reply.usage = usage;
+    }
     if reply.parts.is_empty() {
         return Ok(
             json!({"error": format!("{}: the model returned an empty reply (stopped: {}). Try again or raise the output limit.", p.name, reply.stop.unwrap_or_default())}),
@@ -574,6 +710,9 @@ pub async fn chat_send(
         ),
         _ => String::new(),
     };
+    if capped {
+        notes.push("The model kept asking for sub-agents after the last allowed round, so its answer may be incomplete.".into());
+    }
     for n in notes {
         if !note.is_empty() {
             note.push(' ');
@@ -587,6 +726,8 @@ pub async fn chat_send(
         provider: Some(p.id.clone()),
         usage: Some(reply.usage),
         sources,
+        memories: remembered.clone(),
+        agents: runs,
         ..Default::default()
     });
 
@@ -619,6 +760,17 @@ pub async fn chat_send(
     };
     conv.messages = history;
     conv.updated = now;
+    if !remembered.is_empty() {
+        for m in st
+            .memories
+            .iter_mut()
+            .filter(|m| remembered.iter().any(|r| r.id == m.id))
+        {
+            m.used += 1;
+            m.last_used = now;
+        }
+        st.save_memories()?;
+    }
     conv.provider = p.id.clone();
     conv.model = model.clone();
     st.convs.insert(0, conv.clone());
@@ -1031,7 +1183,7 @@ pub async fn data_delete_all(
         }
         let fresh = Settings::default();
         apply_side_effects(&app, &st.settings, &fresh)?;
-        for path in [st.settings_path(), st.convs_path()] {
+        for path in [st.settings_path(), st.convs_path(), st.memory_path()] {
             if path.exists() {
                 std::fs::remove_file(&path)
                     .map_err(|e| format!("Could not delete {}: {e}", path.display()))?;
@@ -1046,6 +1198,7 @@ pub async fn data_delete_all(
         st.settings = fresh;
         st.settings.normalize();
         st.convs.clear();
+        st.memories.clear();
         st.notices.clear();
         changed(&app, window.label(), "all");
         Ok(true)

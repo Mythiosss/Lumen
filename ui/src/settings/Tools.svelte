@@ -1,6 +1,7 @@
 <div class="s-note">
   <p><strong>Lumen does not run tools.</strong> Models can only reply with text. They cannot run commands, open files, browse the web or change anything on this computer, even if a reply asks to.</p>
   <p>If a model sends a tool request, Lumen keeps it in the chat history but never carries it out.</p>
+  <p>The one exception is the experimental Sub-agents feature, which is off by default. When it is on, a model can ask Lumen to send a task to another model as a separate, text-only request. That request gets no tools, files or history.</p>
 </div>
 
 <div class="s-group">

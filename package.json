@@ -1,6 +1,6 @@
 {
   "name": "lumen",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Desktop AI chat app that uses your own API keys",
   "scripts": {
     "start": "tauri dev",
@@ -8,7 +8,8 @@
     "dev:ui": "vite",
     "build:ui": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "test:ui": "node --test \"ui/src/**/*.test.ts\""
+    "test:ui": "node --test \"ui/src/**/*.test.ts\"",
+    "test:config": "node --test scripts/release-config.test.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",

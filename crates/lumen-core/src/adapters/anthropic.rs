@@ -113,6 +113,9 @@ impl Adapter for Anthropic {
         if official(p) && FALLBACK_MODELS.contains(&req.model) {
             b["fallbacks"] = json!("default");
         }
+        if !req.tools.is_empty() {
+            b["tools"] = req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema})).collect();
+        }
         merge_extra(&mut b, &req.sampling.extra);
         b
     }
@@ -270,6 +273,7 @@ mod tests {
         let s = sampling();
         let msgs = convo();
         let req = ChatRequest {
+            tools: &[],
             model: "claude-opus-5-5",
             system: "Be brief.",
             messages: &msgs,

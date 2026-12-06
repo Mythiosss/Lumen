@@ -27,6 +27,14 @@
 </div>
 
 <div class="s-group">
+  <h4>Getting started</h4>
+  <div class="s-row">
+    <div class="s-text"><span class="s-name">Welcome guide</span><span class="s-help">Connect a service and set a theme in a few steps. Your existing settings stay as they are.</span></div>
+    <button type="button" class="s-btn" onclick={() => { document.querySelector<HTMLDialogElement>('dialog.settings')?.close(); (window as unknown as { lumenWelcome: { open: () => void } }).lumenWelcome.open(); }}>Open</button>
+  </div>
+</div>
+
+<div class="s-group">
   <h4>Chats</h4>
   <div class="s-row">
     <div class="s-text"><label for="g-start">When Lumen opens</label></div>

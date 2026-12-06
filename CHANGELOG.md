@@ -2,6 +2,21 @@
 
 All notable changes to Lumen. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-06
+
+Windows (x64) is the only tested platform. Installers are not code-signed, so Windows SmartScreen may still warn. Linux and macOS are not supported releases; CI for them exists but had not run when this was written.
+
+### Added
+
+- **Windows installer (NSIS) redesign.** Lintel sidebar and header images, Lumen-specific welcome, finish and uninstall wording, and a Launch Lumen option on the finish page. Still per-user, no administrator rights, and no extra pages. The uninstaller keeps chats, settings and files unless its opt-in tickbox is ticked, and says API keys in Windows Credential Manager are never removed. Checked on a real installer run (all pages, silent install, reinstall and uninstall).
+- **In-app first-run welcome** for provider setup and preferences (separate from the installer), with an end-to-end test.
+- CI workflow for Windows, Ubuntu and macOS (not yet run at the time of writing) and `npm run test:config` release checks.
+- [docs/backlog.md](docs/backlog.md): workspace file editing, a Changes panel with diff viewer, approval modes and an environment panel are **not implemented**; they need tool calling in the provider adapters first.
+- **Experimental Memory** (off by default, Settings â†’ Experimental): short notes you save yourself, for every chat or for one project. Only notes that match a message are sent, within a token budget, and each reply lists the notes it used. Credential-like text is refused. See [docs/experimental.md](docs/experimental.md).
+- **Experimental Sub-agents** (off by default): a model known to call tools may hand self-contained tasks to separate, tool-less requests through one `delegate` tool. Limits on count, concurrency, output, total tokens, time and rounds. Each run shows its status, result and usage, reported or estimated. Stop cancels them, and a missing sub-agent account fails instead of falling back to another one.
+- A **Jump to latest** button while scrolled up during a reply. Lumen keeps your reading position when you scroll up mid-stream. Copy buttons confirm, and code block headers stay visible while scrolling.
+- MIT [LICENSE](LICENSE).
+
 ## [0.2.0] - 2026-12-06
 
 Windows (x64). Installers are not code-signed. See [docs/workspace.md](docs/workspace.md) for details.

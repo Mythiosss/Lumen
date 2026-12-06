@@ -20,7 +20,7 @@ Both are on the [Releases page](https://github.com/Mythiosss/Lumen/releases/late
 The release has a `SHA256SUMS.txt` file. In PowerShell, in the folder with the download:
 
 ```powershell
-Get-FileHash .\Lumen_0.2.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Lumen_0.3.0_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the line for that file in `SHA256SUMS.txt`. If it doesn't, delete the file and download it again.
@@ -30,6 +30,7 @@ The hash must match the line for that file in `SHA256SUMS.txt`. If it doesn't, d
 1. Run the installer.
 2. The installers are not code-signed yet, so Windows SmartScreen may show "Windows protected your PC".
    Choose **More info**, then **Run anyway**, but only for a file from this repository's Releases page whose hash matches.
+   Why this happens and the plan for signing: [platforms.md](platforms.md#the-windows-warning).
 3. Follow the steps. Lumen appears in the Start menu.
 
 ## First run

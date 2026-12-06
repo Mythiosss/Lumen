@@ -52,7 +52,7 @@ Excerpts go with the newest message only. The reply shows **Used N excerpts from
 
 The popover shows each folder's state: the number of files, what was skipped, LUMEN.md or AGENTS.md if present, or why it can't be used (moved, deleted, empty). **Open** shows it in Explorer.
 
-Lumen only reads. It never writes to, runs, or uploads a workspace folder, and it runs no shell commands. Editing files from a chat is not part of 0.2.0.
+Lumen only reads. It never writes to, runs, or uploads a workspace folder, and it runs no shell commands. Editing files from a chat is not available; see [backlog.md](backlog.md).
 
 ## Instruction files: LUMEN.md and AGENTS.md
 

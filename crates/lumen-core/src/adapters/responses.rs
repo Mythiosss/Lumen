@@ -115,6 +115,9 @@ impl Adapter for Responses {
         if let Some(e) = &s.reasoning_effort {
             b["reasoning"] = json!({"effort": e});
         }
+        if !req.tools.is_empty() {
+            b["tools"] = req.tools.iter().map(|t| json!({"type": "function", "name": t.name, "description": t.description, "parameters": t.schema})).collect();
+        }
         merge_extra(&mut b, &s.extra);
         b
     }
@@ -190,6 +193,7 @@ mod tests {
         let s = sampling();
         let msgs = convo();
         let req = ChatRequest {
+            tools: &[],
             model: "gpt-x",
             system: "Sys",
             messages: &msgs,

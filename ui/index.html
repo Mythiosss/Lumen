@@ -34,6 +34,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M13.5 3.5H7A2 2 0 0 0 5 5.5v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M13.5 3.5V9H19"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
     <symbol id="i-life" viewBox="0 0 24 24"><path d="M5 10h12v4a6 6 0 0 1-6 6h0a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M9 4v3M13 4v3"/></symbol>
   </svg>
 
@@ -91,6 +92,7 @@
     </div>
 
     <div class="dock">
+      <button type="button" id="jump" class="jump" hidden><svg class="i sm"><use href="#i-chevron"/></svg>Jump to latest</button>
       <form id="composer" class="composer">
         <div id="error" class="error" role="alert" hidden></div>
         <ul id="tray" class="tray" aria-label="Attachments" hidden></ul>
@@ -125,9 +127,21 @@
       <div class="actions"><button type="button" id="name-cancel">Cancel</button><button class="primary" id="name-ok">Save</button></div>
     </form>
   </dialog>
+  <dialog id="mem-dialog" aria-labelledby="mem-title">
+    <form method="dialog" id="mem-form">
+      <h2 id="mem-title">Save to memory</h2>
+      <p>Experimental. Keep it short: a preference, decision or fact worth reusing in later chats. Keys and passwords are refused.</p>
+      <label>Note<textarea id="mem-text" rows="4" maxlength="600"></textarea></label>
+      <label>Applies to<select id="mem-scope"></select></label>
+      <div id="mem-error" class="error" role="alert" hidden></div>
+      <div class="actions"><button type="button" id="mem-cancel">Cancel</button><button class="primary" id="mem-ok">Save note</button></div>
+    </form>
+  </dialog>
   <div id="drop-hint" class="drop-hint" hidden><div>Drop files to attach them</div></div>
 
+  <div id="announce" class="sr-only" aria-live="polite"></div>
   <div id="settings-root"></div>
+  <div id="welcome-root"></div>
 
   <script src="/vendor/marked.umd.js"></script>
   <script src="/vendor/purify.js"></script>

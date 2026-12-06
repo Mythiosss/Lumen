@@ -11,6 +11,7 @@
   import Prompts from './Prompts.svelte';
   import Projects from './Projects.svelte';
   import Tools from './Tools.svelte';
+  import Experimental from './Experimental.svelte';
   import Data from './Data.svelte';
   import Privacy from './Privacy.svelte';
   import About from './About.svelte';
@@ -25,6 +26,7 @@
     { id: 'prompts', label: 'Instructions & Prompts', view: Prompts },
     { id: 'projects', label: 'Projects', view: Projects },
     { id: 'tools', label: 'Tools & Integrations', view: Tools },
+    { id: 'experimental', label: 'Experimental', view: Experimental },
     { id: 'data', label: 'Data & Storage', view: Data },
     { id: 'privacy', label: 'Privacy & Security', view: Privacy },
     { id: 'about', label: 'About Lumen', view: About },

@@ -13,6 +13,8 @@ import type { SettingsView } from './bindings/SettingsView';
 import type { Step } from './bindings/Step';
 import type { Project } from './bindings/Project';
 import type { Status } from './bindings/Status';
+import type { Memory } from './bindings/Memory';
+import type { Scope } from './bindings/Scope';
 
 type Tauri = {
   core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
@@ -57,6 +59,10 @@ export const api = {
   projectRemoveFolder: (id: string, folderId: string) => invoke<SettingsView>('project_remove_folder', { id, folderId }),
   folderStatus: (path: string, refresh = false) => invoke<Status>('folder_status', { path, refresh }),
   folderOpen: (path: string) => invoke<void>('folder_open', { path }),
+  memoryList: () => invoke<Memory[]>('memory_list'),
+  memorySave: (memory: Memory) => invoke<Memory>('memory_save', { memory }),
+  memoryDelete: (id: string) => invoke<void>('memory_delete', { id }),
+  memoryClear: (scope: Scope, project: string) => invoke<number>('memory_clear', { scope, project }),
   /** Changes made in another window. */
   onChanged: (fn: () => void) =>
     tauri().event.listen('lumen:changed', (e) => e.payload.source !== label && fn()),

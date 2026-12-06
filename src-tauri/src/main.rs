@@ -3,6 +3,7 @@
 mod commands;
 mod confirm;
 mod context;
+mod experimental;
 
 use commands::AppState;
 use std::collections::HashMap;
@@ -187,6 +188,10 @@ fn main() {
             context::project_remove_folder,
             context::context_info,
             context::folder_status,
+            experimental::memory_list,
+            experimental::memory_save,
+            experimental::memory_delete,
+            experimental::memory_clear,
             confirm::confirm_request,
             confirm::confirm_answer,
         ])

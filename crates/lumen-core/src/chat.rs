@@ -90,6 +90,12 @@ pub struct Message {
     /// Workspace excerpts an assistant reply was given, so the user can see what it was based on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<crate::workspace::SourceRef>,
+    /// Memory notes an assistant reply was given (experimental Memory).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories: Vec<crate::memory::MemoryRef>,
+    /// Sub-agents an assistant reply delegated to (experimental Sub-agents).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<crate::agents::AgentRun>,
 }
 
 impl Message {
@@ -128,7 +134,18 @@ pub struct Sampling {
     pub extra: Map<String, Value>,
 }
 
+/// A tool the model may call. Lumen offers one only for experimental Sub-agents (see agents.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tool {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema for the tool's input.
+    pub schema: Value,
+}
+
 pub struct ChatRequest<'a> {
+    /// Usually empty: Lumen runs no tools unless an experimental feature offers one.
+    pub tools: &'a [Tool],
     pub model: &'a str,
     pub system: &'a str,
     pub messages: &'a [Message],

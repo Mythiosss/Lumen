@@ -218,6 +218,7 @@ mod image_tests {
         let msgs = [m];
         let s = Sampling::default();
         let req = ChatRequest {
+            tools: &[],
             model: "m",
             system: "",
             messages: &msgs,
@@ -256,6 +257,7 @@ mod image_tests {
         let plain = [Message::user("hi")];
         let s = Sampling::default();
         let req = ChatRequest {
+            tools: &[],
             model: "m",
             system: "",
             messages: &plain,
@@ -266,5 +268,61 @@ mod image_tests {
             openai::OpenAi.body(&Provider::default(), &req)["messages"][0]["content"],
             json!("hi")
         );
+    }
+}
+
+#[cfg(test)]
+mod tool_tests {
+    use super::*;
+    use crate::chat::{ChatRequest, Message, Sampling, Tool};
+    use serde_json::json;
+
+    #[test]
+    fn each_protocol_sends_tools_in_its_own_format_and_none_by_default() {
+        let tools = [Tool {
+            name: "delegate".into(),
+            description: "Hand off a task.".into(),
+            schema: json!({"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]}),
+        }];
+        let msgs = [Message::user("hi")];
+        let s = Sampling::default();
+        let body = |a: &dyn Adapter, tools: &[Tool]| {
+            a.body(
+                &Provider::default(),
+                &ChatRequest {
+                    tools,
+                    model: "m",
+                    system: "",
+                    messages: &msgs,
+                    sampling: &s,
+                    stream: false,
+                },
+            )
+        };
+        let schema = &tools[0].schema;
+        assert_eq!(
+            body(&openai::OpenAi, &tools)["tools"],
+            json!([{"type": "function", "function": {"name": "delegate", "description": "Hand off a task.", "parameters": schema}}])
+        );
+        assert_eq!(
+            body(&responses::Responses, &tools)["tools"],
+            json!([{"type": "function", "name": "delegate", "description": "Hand off a task.", "parameters": schema}])
+        );
+        assert_eq!(
+            body(&anthropic::Anthropic, &tools)["tools"],
+            json!([{"name": "delegate", "description": "Hand off a task.", "input_schema": schema}])
+        );
+        assert_eq!(
+            body(&gemini::Gemini, &tools)["tools"],
+            json!([{"functionDeclarations": [{"name": "delegate", "description": "Hand off a task.", "parameters": schema}]}])
+        );
+        for a in [
+            &openai::OpenAi as &dyn Adapter,
+            &responses::Responses,
+            &anthropic::Anthropic,
+            &gemini::Gemini,
+        ] {
+            assert!(body(a, &[]).get("tools").is_none(), "{:?}", a.protocol());
+        }
     }
 }

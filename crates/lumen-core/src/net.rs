@@ -679,6 +679,7 @@ impl<'a> Conn<'a> {
         let (_keep, mut never) = oneshot::channel::<()>();
         for stream in [false, true] {
             let req = ChatRequest {
+                tools: &[],
                 model,
                 system: "",
                 messages: &msgs,
@@ -824,6 +825,7 @@ mod tests {
         let msgs = [Message::user("hi")];
         let sampling = Sampling::default();
         let req = ChatRequest {
+            tools: &[],
             model: "m1",
             system: "",
             messages: &msgs,
@@ -924,6 +926,7 @@ mod tests {
         let msgs = [Message::user("hi")];
         let sampling = Sampling::default();
         let req = ChatRequest {
+            tools: &[],
             model: "m",
             system: "",
             messages: &msgs,
@@ -976,6 +979,7 @@ mod tests {
         let msgs = [Message::user("hi")];
         let sampling = Sampling::default();
         let req = ChatRequest {
+            tools: &[],
             model: "m",
             system: "",
             messages: &msgs,
@@ -1073,6 +1077,7 @@ data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}
                 let sampling = Sampling::default();
                 let model = format!("{preset}/model-{acct}");
                 let req = ChatRequest {
+                    tools: &[],
                     model: &model,
                     system: "",
                     messages: &msgs,

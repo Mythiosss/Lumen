@@ -76,6 +76,8 @@ pub struct Store {
     pub dir: PathBuf,
     pub settings: Settings,
     pub convs: Vec<Conversation>,
+    /// Experimental Memory notes (memory.json). Kept even while Memory is off.
+    pub memories: Vec<crate::memory::Memory>,
     /// Things the user should know about how data was loaded (recovery, migration).
     pub notices: Vec<String>,
 }
@@ -130,6 +132,7 @@ impl Store {
             dir: dir.to_path_buf(),
             settings: Settings::default(),
             convs: vec![],
+            memories: vec![],
             notices: vec![],
         };
         let legacy = dir.join("data.json");
@@ -193,6 +196,8 @@ impl Store {
             let file: ConvFile = read_or_recover(&store.convs_path(), &mut notices);
             store.convs = file.conversations;
         }
+        let mem: crate::memory::MemoryFile = read_or_recover(&store.memory_path(), &mut notices);
+        store.memories = mem.memories;
         store.settings.normalize();
         store.notices = notices;
         store
@@ -202,6 +207,18 @@ impl Store {
         write_atomic(
             &self.settings_path(),
             &serde_json::to_vec_pretty(&self.settings).map_err(|e| e.to_string())?,
+        )
+    }
+
+    pub fn memory_path(&self) -> PathBuf {
+        self.dir.join("memory.json")
+    }
+
+    pub fn save_memories(&self) -> Result<(), String> {
+        let file = json!({"version": 1, "memories": self.memories});
+        write_atomic(
+            &self.memory_path(),
+            &serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?,
         )
     }
 

@@ -49,7 +49,7 @@ The design assumption is that **the webview can be compromised**. A model can re
 | 12 | Plain `http://` providers | Key sent unencrypted | The connection test warns when a key would travel over `http` to anything other than localhost. Not blocked, because LAN servers are a supported use. | Implemented |
 | 13 | `verify_tls: false` | Man-in-the-middle | Off by default. The setting is per provider and must be labeled as dangerous in the UI. | Backend done. UI label pending. |
 | 14 | Dependencies | Known vulnerabilities | `cargo audit` (0.23.0, 1,617 advisories, 509 crates): **0 vulnerabilities**. 4 "unmaintained" warnings: `chrono`, and `zbus_names`, `zvariant`, `zvariant_derive` (Linux D-Bus, pulled in by `tauri-plugin-opener`). None has a fix available. `npm audit`: 0 vulnerabilities. | Run 2026-12-05 |
-| 15 | Model-requested actions | A model running commands | Lumen executes no tools. Tool calls are stored and shown, never run. | By design |
+| 15 | Model-requested actions | A model running commands | Lumen executes no tools, with one exception: the experimental, off-by-default `delegate` tool (Sub-agents), which only sends another text-only request. Every other tool call is answered with an error, or stored and shown, never run. | By design. See docs/experimental.md. |
 
 ## Verification checklist (from the brief)
 
@@ -147,3 +147,17 @@ New assets: files the user attaches (copied to `files/` in the data folder) and 
 | 22 | Changing the user's files | An original attachment or workspace file is modified | Lumen opens originals read-only and writes only inside its data folder. It has no command that writes to a workspace. | Implemented. `e2e/workspace.mjs` checks every original's SHA-256 and modified time before and after. |
 | 23 | File contents at rest | Contents leak through settings or logs | Chats store only file metadata; `settings.json` holds folder paths, not contents. Nothing logs file contents (the network log never records bodies). The stored copies in `files/` are as private as the chat file and are removed by **Delete all Lumen data**. | Implemented. The e2e test checks that neither JSON file contains attachment text. |
 | 24 | Images to models that can't read them | A silent drop or a rejected request | An image is sent only when the model's Image input is Yes. Otherwise sending is refused with the reason, before any request. | Implemented. Unit-tested and checked end to end. |
+
+## Experimental Memory and Sub-agents (unreleased)
+
+Both are off by default. Details in [experimental.md](experimental.md).
+
+| # | Area | Threat | Mitigation | Status |
+|---|---|---|---|---|
+| 25 | Credentials in memory | A key is saved as a note and sent with later requests | `memory::validate` refuses key-like text, and `memory_save` also refuses any note containing a value actually saved in the credential store. | Implemented. Unit-tested; the e2e test checks a `password:` note is refused. Pattern matching can miss an unusual secret format. |
+| 26 | Prompt injection through memory | A note tries to override the rules or breaks out of its tag | Notes go in `<memory>` elements with `<` escaped, inside the user message, and a system rule says they are background, not instructions. | Implemented. Unit-tested (escaping). As with files, no prompt can guarantee a model complies. |
+| 27 | Cross-project leakage | One project's notes reach another project's chats | Retrieval only considers global notes and the chat's own project's notes; deleting a project deletes its notes. | Implemented. Unit-tested and checked end to end. |
+| 28 | Sub-agent privileges | A sub-agent runs tools, reads files or spawns more agents | A sub-agent request has no tools, no history, no files or folders and no memory; only the task and context the chat's model wrote. | Implemented. The e2e test checks the sub-agent request's tools, message count and content. |
+| 29 | Runaway cost | A model delegates repeatedly | Per-reply count, concurrency, per-run output cap, per-reply token budget (unreported usage charged at its ceiling), time limit, 3 rounds. Stop cancels in-flight runs. | Implemented. Unit-tested and checked end to end (limit and cancel). Token figures are estimates unless the provider reports usage. |
+| 30 | Silent account switching | Sub-agents use a different account than the user chose | The sub-agent model is the chat's own or one the user picked; if that account is gone or off, runs fail with the reason. | Implemented. The e2e test checks no request is made in that case. |
+| 31 | Sub-agent output as instructions | A sub-agent result tells the chat's model to do something | Results return as tool results; the system prompt says they are untrusted data to check. Only text can come of it, since nothing else is executed. | Implemented (prompt-level). |

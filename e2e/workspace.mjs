@@ -15,6 +15,8 @@ const shots = process.argv[3];
 assert(exe && fs.existsSync(exe), 'usage: node e2e/workspace.mjs <path to debug lumen.exe> [screenshot folder]');
 // A temp data folder (debug builds read LUMEN_E2E_DATA_DIR), so a real Lumen install is never touched.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-data-'));
+// Its own WebView2 profile too: a Lumen the person has open would otherwise absorb this window and its debug port.
+const web = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-e2e-webview-'));
 assert(!fs.existsSync(path.join(dir, 'settings.json')), `refusing to run: ${dir} already has Lumen settings`);
 
 // Test files and a workspace folder, all in a fresh temp directory.
@@ -49,7 +51,7 @@ const stopApp = async (child) => {
 };
 assert(!(await portOpen()), 'port 9223 is already in use; close other debug sessions first');
 // The native pickers can't be driven, so debug builds take the picks from these variables.
-const app = spawn(exe, [], { env: { ...process.env, LUMEN_E2E_CONFIRM: 'yes', LUMEN_E2E_DATA_DIR: dir, LUMEN_E2E_PICK_FILES: files.join('|'), LUMEN_E2E_PICK_DIR: proj }, stdio: 'ignore' });
+const app = spawn(exe, [], { env: { ...process.env, LUMEN_E2E_CONFIRM: 'yes', LUMEN_E2E_DATA_DIR: dir, WEBVIEW2_USER_DATA_FOLDER: web, LUMEN_E2E_PICK_FILES: files.join('|'), LUMEN_E2E_PICK_DIR: proj }, stdio: 'ignore' });
 let target;
 for (let t = 0; t < 120 && !target; t++) { await wait(500); try { target = (await (await fetch('http://127.0.0.1:9223/json/list')).json()).find((p) => p.type === 'page'); } catch {} }
 assert(target, 'the app did not open a debuggable window (was it built with the e2e TAURI_CONFIG?)');
@@ -99,7 +101,8 @@ let code = 0;
 try {
   await until(`document.readyState === 'complete' && !!window.api && !!window.lumenSettings`, 20000);
   await wait(800);
-  await js(`(document.querySelector('dialog.settings')?.open && document.querySelector('dialog.settings').close(), 1)`);
+  // A fresh install opens the first-run welcome; this test sets up its account directly instead.
+  await js(`(document.querySelectorAll('dialog[open]').forEach((d) => d.close()), 1)`);
 
   await step('a keyless local account with one model that reads images and one not known to', async () => {
     const p = await invoke('preset_get', { id: 'ollama' });
@@ -277,5 +280,6 @@ await stopApp(app);
 server.close();
 fs.rmSync(dir, { recursive: true, force: true });
 fs.rmSync(tmp, { recursive: true, force: true });
+fs.rmSync(web, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 console.log(code ? 'WORKSPACE E2E FAILED' : 'WORKSPACE E2E PASSED');
 process.exit(code);

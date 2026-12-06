@@ -133,9 +133,12 @@ main.empty .hero { display: flex; align-items: center; justify-content: center; 
 .md th, .md td { border-bottom: 1px solid var(--line); padding: 7px 14px 7px 0; text-align: left; }
 .md th { font-weight: 600; border-bottom-color: var(--line-strong); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1.5em 0; }
-.code { margin: 0 0 1em; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--code-bg); }
-.code-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px;
-  border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); }
+/* clip, not hidden: hidden would make the figure a scroll box and stop the header from sticking. */
+.code { margin: 0 0 1em; border: 1px solid var(--line); border-radius: 10px; overflow: clip; background: var(--code-bg); }
+/* The header stays at the top of the chat while its own block is scrolled through, and leaves with it.
+   z-index 2 keeps it above the header's fade (z-index 1) so the Copy button never fades out. */
+.code-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--line); background: var(--code-bg); font: 12px var(--mono); color: var(--muted); }
 .copy-code { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; color: var(--muted); }
 .copy-code .i { width: 14px; height: 14px; }
 .copy-code:hover { background: var(--hover); color: var(--text); }
@@ -148,7 +151,8 @@ main.empty .hero { display: flex; align-items: center; justify-content: center; 
 .act { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; }
 .act .i { width: 16px; height: 16px; }
 .act:hover { background: var(--hover); color: var(--text); }
-.copy-msg.done .i, .copy-code.done .i { color: var(--text); }
+.copy-msg.done .i, .copy-code.done .i, .copy-code.done { color: var(--text); }
+.copy-code.failed { color: var(--danger); }
 .model-tag { margin-left: 8px; font: 12px var(--mono); }
 
 .loader { display: block; width: 22px; height: 22px; margin-top: 8px; color: var(--text); animation: lumen-pulse 1.4s ease-in-out infinite; }
@@ -160,6 +164,12 @@ main.empty .hero { display: flex; align-items: center; justify-content: center; 
 .dock::before { content: ""; position: absolute; left: 0; right: 10px; bottom: 100%; height: 24px; pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--bg)); }
 main.empty .dock::before { display: none; }
+.jump { position: absolute; z-index: 3; bottom: calc(100% + 10px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 4px;
+  padding: 5px 12px 5px 9px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); box-shadow: var(--shadow);
+  font-size: 12.5px; color: var(--text); }
+.jump:hover { background: var(--hover); }
+.jump[hidden], main.empty .jump { display: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .composer { max-width: 712px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: 14px;
   background: var(--card); box-shadow: var(--shadow); transition: border-color 0.15s; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--text) 22%, var(--line-strong)); }
@@ -346,6 +356,20 @@ dialog .error { margin: 0 0 16px; }
 .sources summary { cursor: pointer; width: fit-content; border-radius: 6px; padding: 2px 4px; margin-left: -4px; }
 .sources summary:hover { color: var(--text); }
 .sources ul { margin: 6px 0 0; padding-left: 18px; font: 12px/1.6 var(--mono); }
+.sources.memories ul, .agents ul { font-family: var(--sans); }
+/* Experimental Sub-agents: one compact line per run; details open to task, context, result and usage. */
+.agents { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.agents ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.agent summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; list-style: none; }
+.agent summary::-webkit-details-marker { display: none; }
+.agent summary:hover { color: var(--text); background: var(--hover); }
+.agent .a-state { font-weight: 600; color: var(--text); }
+.agent.failed .a-state, .agent.refused .a-state { color: var(--danger); }
+.agent .a-task { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .a-meta { font: 11.5px var(--mono); }
+.agent dl { margin: 6px 8px 4px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+.agent dt { font-weight: 600; }
+.agent dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; }
 .drop-hint { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; pointer-events: none;
   background: color-mix(in srgb, var(--bg) 70%, transparent); }
 .drop-hint[hidden] { display: none; }

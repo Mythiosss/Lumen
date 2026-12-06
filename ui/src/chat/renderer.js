@@ -3,6 +3,8 @@ import { modelLabel, replyTag } from '../lib/models.ts';
 import * as pickerData from '../lib/picker.ts';
 import * as facts from '../lib/facts.ts';
 import { applyAppearance } from '../lib/appearance.ts';
+import { follower } from '../lib/follow.ts';
+import { shouldShow as showWelcome } from '../lib/welcome.ts';
 import { sections, SORTS, uniqueName, fileSize } from '../lib/organize.ts';
 
 const $ = (id) => document.getElementById(id);
@@ -712,6 +714,29 @@ async function renderCtx(refresh = false) {
   const files = tray().filter((it) => it.file).length + (c?.messages || []).reduce((n, m) => n + (m.files?.length || 0), 0);
   if (files) sec('Attachments').append(el('p', 'ctx-note', `${files} ${files === 1 ? 'file' : 'files'} in this chat and the composer.`));
 
+  const mem = info.memory;
+  const sub = S.settings.experimental?.subagents;
+  if (mem?.enabled || sub?.enabled) {
+    const s = sec('Experimental');
+    if (mem?.enabled) {
+      const where = [`${mem.global} for every chat`, info.project ? `${mem.project} for ${info.project.name}` : ''].filter(Boolean).join(', ');
+      s.append(el('p', 'ctx-note', `Memory is on. Notes stored: ${where}. Up to ${mem.budget.toLocaleString()} estimated tokens of relevant notes go with each message.`));
+      const last = [...(c?.messages || [])].reverse().find((m) => m.role === 'assistant');
+      if (last?.memories?.length) s.append(el('p', 'ctx-note', `The last reply used ${last.memories.length} ${last.memories.length === 1 ? 'note' : 'notes'}, about ${last.memories.reduce((n, m) => n + m.tokens, 0).toLocaleString()} tokens.`));
+    }
+    if (sub?.enabled) {
+      const ref = selected();
+      const m = providerOf(ref?.provider)?.models?.find((x) => x.id === ref?.model);
+      const tools = (m?.own?.tools ?? m?.facts?.tools)?.value;
+      s.append(el('p', 'ctx-note', tools === true ? `Sub-agents are on: this model may delegate up to ${sub.maxPerReply} per reply.`
+        : `Sub-agents are on, but ${tools === false ? 'this model doesn’t call tools' : 'it isn’t known whether this model calls tools'}, so it won’t delegate.`));
+    }
+    const go = el('button', 'ctx-link', 'Experimental settings');
+    go.type = 'button';
+    go.onclick = () => { menu.hidePopover(); openSettings('experimental'); };
+    s.append(go);
+  }
+
   if (info.lastSources?.length) {
     const s = sec('Last reply used');
     const l = el('ul', 'ctx-sources');
@@ -764,6 +789,52 @@ function userTurn(text, files = []) {
   return t;
 }
 
+/* Experimental Sub-agents and Memory, shown under a reply */
+
+const AGENT_STATE = { queued: 'Waiting', running: 'Running', completed: 'Done', failed: 'Failed', cancelled: 'Cancelled', refused: 'Not started' };
+// Reported numbers are the provider's; otherwise the estimate and the cap, and labelled as such.
+function agentUsage(a) {
+  const u = a.usage || {};
+  if (u.input != null || u.output != null) return `${(u.input ?? 0).toLocaleString()} in, ${(u.output ?? 0).toLocaleString()} out (reported by the provider)`;
+  if (a.state === 'refused') return '';
+  return `about ${(a.estInput || 0).toLocaleString()} in, up to ${(a.maxOutput || 0).toLocaleString()} out (estimated; the provider didn't report usage)`;
+}
+function agentsBox(list, open = []) {
+  const box = el('div', 'agents');
+  box.append(el('span', '', `Sub-agents (experimental): ${list.length}`));
+  const ul = el('ul');
+  for (const a of list) {
+    const d = el('details', `agent ${a.state}`);
+    d.dataset.id = a.id;
+    d.open = open.includes(a.id);
+    const s = el('summary');
+    const meta = [replyTag({ provider: a.provider, model: a.model }, S.settings.providers), a.ms >= 1000 ? `${(a.ms / 1000).toFixed(1)} s` : a.ms ? `${a.ms} ms` : ''].filter(Boolean).join(' · ');
+    s.append(el('span', 'a-state', AGENT_STATE[a.state] || a.state), el('span', 'a-task', a.task || '(no task)'), el('span', 'a-meta', meta));
+    const dl = el('dl');
+    const row = (k, v) => { if (v) dl.append(el('dt', '', k), el('dd', '', v)); };
+    row('Task', a.task);
+    row('Context given', a.context ? a.context + (a.contextChars > a.context.length ? `\n… cut from ${a.contextChars.toLocaleString()} characters` : '') : 'None');
+    row('Result', a.result);
+    row('Problem', a.error);
+    row('Tokens', agentUsage(a));
+    d.append(s, dl);
+    const li = el('li');
+    li.append(d);
+    ul.append(li);
+  }
+  box.append(ul);
+  return box;
+}
+function memoriesBox(list) {
+  const d = el('details', 'sources memories');
+  const tokens = list.reduce((n, m) => n + (m.tokens || 0), 0);
+  d.append(el('summary', '', `Used ${list.length} memory ${list.length === 1 ? 'note' : 'notes'} · about ${tokens.toLocaleString()} tokens (estimated)`));
+  const ul = el('ul');
+  ul.append(...list.map((m) => el('li', '', `${m.scope === 'project' ? 'Project' : 'Every chat'}: ${m.text}`)));
+  d.append(ul);
+  return d;
+}
+
 function assistantTurn(text, ref) {
   const el = document.createElement('div');
   el.className = 'turn assistant';
@@ -775,10 +846,12 @@ function assistantTurn(text, ref) {
   actions.innerHTML =
     `<button type="button" class="act copy-msg" aria-label="Copy reply" title="Copy">${icon('copy')}</button>` +
     `<button type="button" class="act retry" aria-label="Retry" title="Retry">${icon('retry')}</button>` +
+    (S.settings.experimental?.memory?.enabled ? `<button type="button" class="act remember" aria-label="Save to memory" title="Save to memory (experimental)">${icon('bookmark')}</button>` : '') +
     `<span class="model-tag"></span>`;
   const usage = S.settings.behavior?.showUsage && ref?.usage?.input != null
     ? ` · ${ref.usage.input.toLocaleString()} in, ${(ref.usage.output ?? 0).toLocaleString()} out` : '';
   actions.querySelector('.model-tag').textContent = replyTag(ref, S.settings.providers) + usage;
+  if (ref?.agents?.length) el.append(agentsBox(ref.agents));
   el.append(body);
   if (ref?.sources?.length) {
     const d = document.createElement('details');
@@ -794,6 +867,7 @@ function assistantTurn(text, ref) {
     d.append(s, ul);
     el.append(d);
   }
+  if (ref?.memories?.length) el.append(memoriesBox(ref.memories));
   el.append(actions);
   el.dataset.raw = text;
   $('thread').append(el);
@@ -824,7 +898,16 @@ function openChat(id) {
   $('input').focus();
 }
 
-function scrollDown() { $('scroll').scrollTop = $('scroll').scrollHeight; }
+// Follows a streaming reply only while the person is at the end; see lib/follow.ts.
+const follow = follower($('scroll'), (_, away) => { $('jump').hidden = !away; });
+function scrollDown() { follow.jump(); }
+$('scroll').addEventListener('scroll', () => follow.scrolled(), { passive: true });
+$('scroll').addEventListener('wheel', (e) => { if (e.deltaY < 0) follow.release(); }, { passive: true });
+$('scroll').addEventListener('keydown', (e) => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) follow.release(); });
+// Content growing (streaming, images, code) and the window or composer resizing.
+new ResizeObserver(() => follow.grew()).observe($('thread'));
+new ResizeObserver(() => follow.grew()).observe($('scroll'));
+$('jump').onclick = () => { follow.jump(); $('input').focus({ preventScroll: true }); };
 
 function setBusy(busy) {
   $('send').innerHTML = icon(busy ? 'stop' : 'arrow-up');
@@ -852,8 +935,43 @@ window.api.onDelta((convId, delta) => {
   frame = requestAnimationFrame(() => {
     if (!live || live.convId !== convId) return;
     setMarkdown(live.md, live.buf);
-    if (current === convId) scrollDown();
+    if (current === convId) follow.grew();
   });
+});
+
+window.api.onAgents((convId, agents) => {
+  if (!live || live.convId !== convId) return;
+  const old = live.el.querySelector('.agents');
+  const box = agentsBox(agents, old ? [...old.querySelectorAll('details[open]')].map((d) => d.dataset.id) : []);
+  if (old) old.replaceWith(box); else live.el.prepend(box);
+  if (current === convId) follow.grew();
+});
+
+/* Experimental Memory: save a note from a reply. The person writes or trims it; nothing is automatic. */
+
+function openRemember(turn, btn) {
+  const sel = getSelection();
+  const picked = sel && !sel.isCollapsed && turn.contains(sel.anchorNode) ? sel.toString().trim() : '';
+  const c = conv();
+  const p = projects().find((x) => x.id === c?.project);
+  $('mem-scope').replaceChildren(new Option('Every chat', ''), ...(p ? [new Option(`This chat's project: ${p.name}`, p.id)] : []));
+  $('mem-scope').value = p ? p.id : '';
+  $('mem-text').value = picked.slice(0, 600);
+  $('mem-error').hidden = true;
+  $('mem-dialog').returnBtn = btn;
+  $('mem-dialog').showModal();
+  $('mem-text').focus();
+}
+$('mem-cancel').onclick = () => $('mem-dialog').close();
+$('mem-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const project = $('mem-scope').value;
+  const note = { id: '', scope: project ? 'project' : 'global', project, text: $('mem-text').value, always: false, created: 0, updated: 0, used: 0, lastUsed: 0 };
+  try { await window.api.memorySave(note); } catch (err) { $('mem-error').textContent = String(err); $('mem-error').hidden = false; return; }
+  const btn = $('mem-dialog').returnBtn;
+  $('mem-dialog').close();
+  $('announce').textContent = 'Saved to memory';
+  if (btn?.isConnected) { btn.classList.add('done'); btn.focus(); setTimeout(() => btn.classList.remove('done'), 1600); }
 });
 
 async function send(text, retry = false, retryFiles = []) {
@@ -978,16 +1096,34 @@ $('input').addEventListener('keydown', (e) => {
 $('thread').addEventListener('click', async (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
-  if (btn.classList.contains('copy-code')) await window.api.copy(btn.closest('figure').querySelector('pre').textContent);
-  else if (btn.classList.contains('copy-msg')) await window.api.copy(btn.closest('.turn').dataset.raw);
+  let text;
+  // The whole block from the DOM, not what is visible: whitespace and line breaks are kept.
+  if (btn.classList.contains('copy-code')) text = btn.closest('figure').querySelector('pre').textContent;
+  else if (btn.classList.contains('copy-msg')) text = btn.closest('.turn').dataset.raw;
+  else if (btn.classList.contains('remember')) return openRemember(btn.closest('.turn'), btn);
   else if (btn.classList.contains('retry') && !live) {
     const users = conv()?.messages.filter((m) => m.role === 'user');
     if (users?.length) send(textOf(users.at(-1).parts), true, users.at(-1).files || []);
     return;
   } else return;
-  btn.classList.add('done');
-  setTimeout(() => btn.classList.remove('done'), 1400);
+  let ok = true;
+  try { await window.api.copy(text); } catch { ok = false; }
+  flashCopied(btn, ok);
 });
+
+function flashCopied(btn, ok) {
+  const label = btn.querySelector('span');
+  clearTimeout(btn.flash);
+  btn.classList.toggle('done', ok);
+  btn.classList.toggle('failed', !ok);
+  if (label) label.textContent = ok ? 'Copied' : 'Copy failed';
+  $('announce').textContent = ok ? 'Copied to clipboard' : 'Couldn’t copy to the clipboard';
+  btn.flash = setTimeout(() => {
+    btn.classList.remove('done', 'failed');
+    if (label) label.textContent = 'Copy';
+    $('announce').textContent = '';
+  }, 1600);
+}
 $('chips').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -1061,5 +1197,7 @@ narrow.addEventListener('change', () => setCollapsed(narrow.matches || S.setting
   setCollapsed(narrow.matches || S.settings.sidebarCollapsed, false);
   const g = S.settings.general || {};
   openChat(g.startPage === 'last' && S.conversations.some((c) => c.id === S.settings.lastConversation) ? S.settings.lastConversation : null);
-  if (!S.settings.providers.length) openSettings('providers');
+  // A fresh install gets the welcome; someone who chose "Set up later" is not pushed into Settings again.
+  if (showWelcome(S.settings)) window.lumenWelcome.open();
+  else if (!S.settings.providers.length && S.settings.general?.onboarding !== 'skipped') openSettings('providers');
 })();
